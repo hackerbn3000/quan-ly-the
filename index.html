@@ -262,7 +262,7 @@
     let cardsMap = {};
     let monthlyArchiveMap = {};
     let unsubscribeMonthly = null;
-    let mergeSameCardInStats = true; // Tùy chọn gộp tên thẻ cũ/mới theo 4 số đuôi hoặc tên gốc trong thống kê
+    let mergeSameCardInStats = true;
 
     // Timer cho Auto-save Quy tắc & Ghi chú
     let rulesAutoSaveTimer = null;
@@ -376,7 +376,6 @@
         return item;
       });
 
-      // SẮP XẾP THỨ TỰ TỰ NHIÊN (Ghim lên đầu -> Sắp sao kê gần nhất)
       cardList.sort((a, b) => {
         if (a.isPinned && !b.isPinned) return -1;
         if (!a.isPinned && b.isPinned) return 1;
@@ -563,16 +562,87 @@
       }
     };
 
-    // Helper bóc tách năm chuẩn xác (Không còn rơi vào 'Năm Khác')
+    // GỘP VĨNH VIỄN 2 CẶP THẺ CŨ (VIB SUPER CARD -> 6700 & VIB MAX -> 7503) VÀ XÓA THẺ CŨ TRÊN FIREBASE
+    window.mergeAndCleanupLegacyCards = async () => {
+      const mergePairs = [
+        { sourceName: "VIB SUPER CARD", targetName: "VIB SUPER CARD - 6700" },
+        { sourceName: "VIB MAX", targetName: "VIB MAX CARD 168 - 7503" }
+      ];
+
+      const confirmMsg =
+        "Xác nhận GỘP DỮ LIỆU & XÓA VĨNH VIỄN 2 thẻ cũ trên Firebase?\n\n" +
+        "1. [VIB SUPER CARD]  ➜  gộp vào [VIB SUPER CARD - 6700] rồi xóa thẻ cũ\n" +
+        "2. [VIB MAX]  ➜  gộp vào [VIB MAX CARD 168 - 7503] rồi xóa thẻ cũ\n\n" +
+        "Toàn bộ lịch sử chốt tháng và giao dịch sẽ được bảo toàn sang thẻ đích.";
+      if (!confirm(confirmMsg)) return;
+
+      const cardsSnap = await getDocs(cardsCollection);
+      const archiveSnap = await getDocs(collection(db, "monthly_archive"));
+      const allCards = cardsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      let summaryLogs = [];
+
+      for (const pair of mergePairs) {
+        const srcUpper = pair.sourceName.trim().toUpperCase();
+        const tgtUpper = pair.targetName.trim().toUpperCase();
+
+        const targetCard = allCards.find(c => (c.name || "").trim().toUpperCase() === tgtUpper);
+        const sourceCards = allCards.filter(c => (c.name || "").trim().toUpperCase() === srcUpper);
+
+        if (!targetCard) {
+          summaryLogs.push(`⚠️ Không tìm thấy thẻ đích "${pair.targetName}", bỏ qua cặp này.`);
+          continue;
+        }
+
+        // 1. Gộp dữ liệu từ thẻ cũ trong collection `cards` (nếu còn tồn tại) và xóa thẻ cũ
+        let extraSpending = 0;
+        let extraHistory = [];
+        for (const srcCard of sourceCards) {
+          if (srcCard.id === targetCard.id) continue;
+          extraSpending += Number(srcCard.currentSpending) || 0;
+          if (Array.isArray(srcCard.history)) {
+            extraHistory = extraHistory.concat(srcCard.history);
+          }
+          await deleteDoc(doc(db, "cards", srcCard.id));
+        }
+
+        if (extraSpending > 0 || extraHistory.length > 0) {
+          await updateDoc(doc(db, "cards", targetCard.id), {
+            currentSpending: (Number(targetCard.currentSpending) || 0) + extraSpending,
+            history: [...(targetCard.history || []), ...extraHistory]
+          });
+        }
+
+        // 2. Cập nhật toàn bộ bản ghi lịch sử chốt tháng trong `monthly_archive`
+        let updatedArchiveCount = 0;
+        for (const arcDoc of archiveSnap.docs) {
+          const arcData = arcDoc.data();
+          if ((arcData.cardName || "").trim().toUpperCase() === srcUpper) {
+            await updateDoc(doc(db, "monthly_archive", arcDoc.id), {
+              cardId: targetCard.id,
+              cardName: targetCard.name.trim()
+            });
+            updatedArchiveCount++;
+          }
+        }
+
+        summaryLogs.push(
+          `✔ ${pair.sourceName} → ${targetCard.name}: Đã xóa ${sourceCards.length} thẻ cũ, gộp ${updatedArchiveCount} bản ghi lịch sử tháng.`
+        );
+      }
+
+      alert("Hoàn tất gộp thẻ!\n\n" + summaryLogs.join("\n"));
+      window.openStatsModal();
+    };
+
     function extractRecordYear(r) {
       if (r.cycleYear && !isNaN(Number(r.cycleYear))) return String(r.cycleYear);
       const raw = `${r.rawCycle || ''} ${r.month || ''} ${r.closedAt || ''}`;
       const match = raw.match(/20\d{2}/);
       if (match) return match[0];
-      return "2026"; // Mặc định năm 2026 cho các bản ghi đời đầu chưa lưu năm
+      return "2026";
     }
 
-    // Helper bóc tách kỳ tháng chuẩn MM/YYYY
     function extractRecordMonthLabel(r, year) {
       if (r.rawCycle && /^\d{1,2}\/20\d{2}$/.test(r.rawCycle.trim())) {
         const [m, y] = r.rawCycle.trim().split('/');
@@ -591,12 +661,10 @@
       return `Kỳ cũ (${year})`;
     }
 
-    // Helper chuẩn hóa tên thẻ (gộp các thẻ đổi tên nhưng chung 4 số cuối hoặc tên gốc)
     function resolveCanonicalCardInfo(rawCardName, cardId) {
       const cleanRaw = (rawCardName || 'Thẻ không tên').trim();
       const upperRaw = cleanRaw.toUpperCase();
 
-      // 1. Ưu tiên khớp theo cardId nếu có trong cardsMap
       if (cardId && cardsMap[cardId]) {
         return {
           displayName: cardsMap[cardId].name.trim(),
@@ -613,7 +681,6 @@
         };
       }
 
-      // 2. Khớp theo 4 số cuối thẻ (VD: 5920, 9707, 6700, 7503, 3914, 0527)
       const last4Match = upperRaw.match(/(\d{4})\s*$/);
       if (last4Match) {
         const last4 = last4Match[1];
@@ -626,7 +693,6 @@
         }
       }
 
-      // 3. Khớp tiền tố tên thẻ (VD: "VIB SUPER CARD" -> "VIB SUPER CARD - 6700", "VIB MAX" -> "VIB MAX CARD 168 - 7503")
       const matchedByPrefix = activeCards.find(c => {
         const u = c.name.trim().toUpperCase();
         return u.startsWith(upperRaw) || upperRaw.startsWith(u);
@@ -659,10 +725,19 @@
 
       const records = snapshot.docs.map(d => d.data());
       
-      const yearTotalStats = {};       // { "2026": 255132810 }
-      const cardYearStats = {};        // { "2026": { "VIB MAX...": { total, openDate } } }
-      const monthAllCardsStats = {};   // { "Tháng 11/2026": { total: ..., cards: { "VIB MAX...": ... } } }
-      const monthCategoryStats = {};   // { "Tháng 11/2026": { "Shopee": ... } }
+      // Kiểm tra xem còn thẻ cũ VIB SUPER CARD hoặc VIB MAX chưa gộp trên Firebase không
+      const hasLegacyCards = Object.values(cardsMap).some(c => {
+        const u = (c.name || "").trim().toUpperCase();
+        return u === "VIB SUPER CARD" || u === "VIB MAX";
+      }) || records.some(r => {
+        const u = (r.cardName || "").trim().toUpperCase();
+        return u === "VIB SUPER CARD" || u === "VIB MAX";
+      });
+
+      const yearTotalStats = {};
+      const cardYearStats = {};
+      const monthAllCardsStats = {};
+      const monthCategoryStats = {};
 
       records.forEach(r => {
         const year = extractRecordYear(r);
@@ -671,10 +746,8 @@
         const cardInfo = resolveCanonicalCardInfo(r.cardName, r.cardId);
         const cardName = cardInfo.displayName;
 
-        // 1. Cộng tổng năm
         yearTotalStats[year] = (yearTotalStats[year] || 0) + spent;
 
-        // 2. Cộng tổng từng thẻ trong năm (kèm tháng mở thẻ)
         if (!cardYearStats[year]) cardYearStats[year] = {};
         if (!cardYearStats[year][cardName]) {
           cardYearStats[year][cardName] = { total: 0, openDate: cardInfo.openDate };
@@ -684,14 +757,12 @@
           cardYearStats[year][cardName].openDate = cardInfo.openDate;
         }
 
-        // 3. Cộng tổng từng tháng (gộp tất cả các thẻ + chi tiết từng thẻ trong tháng đó)
         if (!monthAllCardsStats[monthKey]) {
           monthAllCardsStats[monthKey] = { total: 0, cards: {} };
         }
         monthAllCardsStats[monthKey].total += spent;
         monthAllCardsStats[monthKey].cards[cardName] = (monthAllCardsStats[monthKey].cards[cardName] || 0) + spent;
 
-        // 4. Cộng theo Sàn / Kênh quẹt từng tháng
         if (r.history && Array.isArray(r.history)) {
           if (!monthCategoryStats[monthKey]) monthCategoryStats[monthKey] = {};
           r.history.forEach(item => {
@@ -702,11 +773,18 @@
       });
 
       let html = `
-        <div class="flex justify-between items-center bg-slate-900/70 border border-slate-700/70 px-3 py-2 rounded-lg">
-          <span class="text-[11px] text-slate-400">Tự động gộp thẻ cũ/mới cùng số đuôi:</span>
-          <button onclick="toggleMergeCardStats()" class="text-[11px] px-2.5 py-1 rounded font-medium border transition ${mergeSameCardInStats ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-slate-800 text-slate-400 border-slate-700'}">
-            ${mergeSameCardInStats ? '✔ Đang gộp theo thẻ' : 'Tách theo tên lúc chốt'}
-          </button>
+        <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/70 border border-slate-700/70 px-3 py-2 rounded-lg">
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-400">Nhóm thẻ cùng số đuôi:</span>
+            <button onclick="toggleMergeCardStats()" class="text-[11px] px-2.5 py-1 rounded font-medium border transition ${mergeSameCardInStats ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+              ${mergeSameCardInStats ? '✔ Đang gộp theo thẻ' : 'Tách theo tên lúc chốt'}
+            </button>
+          </div>
+          ${hasLegacyCards ? `
+            <button onclick="mergeAndCleanupLegacyCards()" class="text-[11px] px-2.5 py-1 rounded font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 transition">
+              🔄 Gộp & Xóa 2 Thẻ Cũ (VIB Super / VIB Max)
+            </button>
+          ` : ''}
         </div>
         <div class="space-y-4">
       `;
