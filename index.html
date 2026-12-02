@@ -16,12 +16,12 @@
     .font-num { font-family: 'JetBrains Mono', monospace; }
   </style>
 
-  <!-- Cấu hình PWA -->
+  <!-- Cấu hình PWA (Đã sửa chuẩn UTF-8 tiếng Việt) -->
   <meta name="theme-color" content="#0f172a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Quản Lý Thẻ">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIlF14bqStoredIExZw7AgVGjhurogVMOtbiBE4bulbmciLAogICJzaG9ydF9uYW1lIjogIlF14bqStoredIExZw7AgVGjhurIiLAogICJzdGFydF91cmwiOiAiLi8iLAogICJkaXNwbGF5IjogInN0YW5kYWxvbmUiLAogICJiYWNrZ3JvdW5kX2NvbG9yIjogIiMwZjE3MmEiLAogICJ0aGVtZV9jb2xvciI6ICIjMGYxNzJhIgp9">
+  <link rel="manifest" href='data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Qu%E1%BA%A3n%20L%C3%BD%20Th%E1%BA%BB%20T%C3%ADn%20D%E1%BB%A5ng%22%2C%22short_name%22%3A%22Qu%E1%BA%A3n%20L%C3%BD%20Th%E1%BA%BB%22%2C%22start_url%22%3A%22.%2F%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%230f172a%22%2C%22theme_color%22%3A%22%230f172a%22%7D'>
 </head>
 
 <body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-6 pb-20">
@@ -35,6 +35,10 @@
         <p class="text-xs text-slate-400 mt-1">Theo dõi chi tiêu, đếm ngược sao kê & tích thưởng chuyên nghiệp</p>
       </div>
       <div class="flex flex-wrap gap-2 w-full md:w-auto">
+        <!-- Nút nhảy nhanh tới Quy tắc & Ghi chú trên Mobile -->
+        <button onclick="scrollToNotesMobile()" class="lg:hidden bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 font-medium px-3 py-2 rounded-lg text-xs border border-amber-500/40 transition">
+          📌 Quy Tắc & Ghi Chú
+        </button>
         <button onclick="openStatsModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium px-3.5 py-2 rounded-lg text-xs border border-slate-700 transition">
           📊 Thống Kê
         </button>
@@ -64,7 +68,7 @@
       </div>
 
       <!-- Cột Phải: Quy Tắc & Ghi Chú -->
-      <div class="lg:col-span-1 flex flex-col gap-4">
+      <div id="sidebar-notes-section" class="lg:col-span-1 flex flex-col gap-4 scroll-mt-4">
         
         <!-- Mục Quy Tắc -->
         <div class="bg-slate-800/80 rounded-xl p-4 border border-slate-700/80 shadow-md">
@@ -176,7 +180,7 @@
     </div>
   </div>
 
-  <!-- Modal Lịch Sử Tháng (Bổ sung nút Xóa/Hoàn tác) -->
+  <!-- Modal Lịch Sử Tháng -->
   <div id="modal-monthly" class="fixed inset-0 bg-black/70 hidden flex items-center justify-center p-4 z-50 backdrop-blur-sm">
     <div class="bg-slate-800 rounded-xl p-6 max-w-lg w-full shadow-2xl border border-slate-700 text-slate-100 max-h-[80vh] flex flex-col">
       <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2">
@@ -210,6 +214,23 @@
 
     let activeCategories = ["Shopee", "TikTok Shop", "Siêu Thị", "Ăn Uống", "Điện Máy", "Khác"];
 
+    // Lưu trữ cục bộ tránh truyền chuỗi thô vào onclick và tránh lặp listener
+    let cardsMap = {};
+    let monthlyArchiveMap = {};
+    let unsubscribeMonthly = null;
+    const skipAutoCloseCardIds = new Set(); // Tạm ngưng tự chốt sau khi Hoàn tác
+
+    // Hàm escape HTML an toàn chống vỡ giao diện khi có ký tự ', ", <, >
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     // Lắng nghe danh mục Kênh quẹt
     onSnapshot(categoriesDocRef, (snap) => {
       if (snap.exists() && snap.data().list) {
@@ -224,8 +245,8 @@
     onSnapshot(metaDocRef, (snap) => {
       if (snap.exists()) {
         const d = snap.data();
-        if (d.rules) document.getElementById("rules-textarea").value = d.rules;
-        if (d.notes) document.getElementById("notes-textarea").value = d.notes;
+        if (d.rules !== undefined) document.getElementById("rules-textarea").value = d.rules;
+        if (d.notes !== undefined) document.getElementById("notes-textarea").value = d.notes;
       }
     });
 
@@ -241,6 +262,11 @@
       alert("Đã lưu Ghi chú thành công!");
     };
 
+    window.scrollToNotesMobile = () => {
+      const el = document.getElementById("sidebar-notes-section");
+      if (el) el.scrollIntoView({ behavior: "smooth" });
+    };
+
     function getCurrentCycleString(offsetMonth = 0) {
       const now = new Date();
       now.setMonth(now.getMonth() + offsetMonth);
@@ -249,29 +275,37 @@
       return `${m}/${y}`;
     }
 
-    // TỰ ĐỘNG CHỐT THÁNG KHI QUA NGÀY SAO KÊ
+    // TỰ ĐỘNG CHỐT THÁNG KHI QUA NGÀY SAO KÊ (Có kiểm tra cờ skipAutoCloseCardIds)
     async function autoCheckAndCloseBillingCycles(docs) {
       const today = new Date();
       const currentDay = today.getDate();
 
       for (let docSnap of docs) {
-        const data = docSnap.data();
         const id = docSnap.id;
-        const statementDay = data.statementDay;
+        // Bỏ qua nếu thẻ này vừa được người dùng bấm Hoàn tác chốt sổ trong phiên này
+        if (skipAutoCloseCardIds.has(id)) continue;
+
+        const data = docSnap.data();
+        const statementDay = Number(data.statementDay);
+        if (!statementDay) continue;
+
         const currentCycle = data.currentCycle || getCurrentCycleString();
-        
         const [mStr, yStr] = currentCycle.split('/');
-        const cardCycleMonth = parseInt(mStr);
-        const cardCycleYear = parseInt(yStr);
+        const cardCycleMonth = parseInt(mStr, 10);
+        const cardCycleYear = parseInt(yStr, 10);
 
         const realCurrentMonth = today.getMonth() + 1;
         const realCurrentYear = today.getFullYear();
+
+        // Xử lý ngày sao kê cuối tháng (VD: cài 31 nhưng tháng 2 chỉ có 28 ngày)
+        const lastDayOfCycleMonth = new Date(cardCycleYear, cardCycleMonth, 0).getDate();
+        const effectiveStatementDay = Math.min(statementDay, lastDayOfCycleMonth);
 
         let shouldAutoClose = false;
 
         if (cardCycleYear < realCurrentYear || (cardCycleYear === realCurrentYear && cardCycleMonth < realCurrentMonth)) {
           shouldAutoClose = true;
-        } else if (cardCycleYear === realCurrentYear && cardCycleMonth === realCurrentMonth && currentDay > statementDay) {
+        } else if (cardCycleYear === realCurrentYear && cardCycleMonth === realCurrentMonth && currentDay > effectiveStatementDay) {
           shouldAutoClose = true;
         }
 
@@ -282,6 +316,7 @@
           const nextCycleStr = `${String(nextM).padStart(2, '0')}/${nextY}`;
 
           await addDoc(collection(db, "monthly_archive"), {
+            cardId: id,
             cardName: data.name,
             month: `Tháng ${currentCycle}`,
             rawCycle: currentCycle,
@@ -309,14 +344,20 @@
       }
 
       const container = document.getElementById("cards-container");
+      cardsMap = {};
+
       if (snapshot.empty) {
         container.innerHTML = `<div class="col-span-2 text-center py-12 bg-slate-800/50 rounded-xl border border-slate-700 text-slate-400">Chưa có thẻ nào. Nhấn "+ Thêm Thẻ Mới" để tạo thẻ đầu tiên!</div>`;
         return;
       }
 
-      let cardList = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+      let cardList = snapshot.docs.map(docSnap => {
+        const item = { id: docSnap.id, ...docSnap.data() };
+        cardsMap[docSnap.id] = item;
+        return item;
+      });
 
-      // SẮP XẾP THỨ TỰ TỰ NHIÊN
+      // SẮP XẾP THỨ TỰ TỰ NHIÊN (Ghim lên đầu -> Sắp sao kê gần nhất)
       cardList.sort((a, b) => {
         if (a.isPinned && !b.isPinned) return -1;
         if (!a.isPinned && b.isPinned) return 1;
@@ -329,10 +370,12 @@
       container.innerHTML = "";
       cardList.forEach(data => {
         const id = data.id;
+        const safeName = escapeHtml(data.name);
+        const safeRewardNote = escapeHtml(data.rewardNote || '');
         const current = Number(data.currentSpending) || 0;
         const target = Number(data.target) || 1;
         const minTarget = Number(data.minTarget) || 0;
-        const currentCycle = data.currentCycle || getCurrentCycleString();
+        const currentCycle = escapeHtml(data.currentCycle || getCurrentCycleString());
 
         const rawPercent = (current / target) * 100;
         const displayPercent = rawPercent < 0.01 && rawPercent > 0 ? 0.01 : Number(rawPercent.toFixed(2));
@@ -357,27 +400,27 @@
           }
         }
 
-        const categoryOptions = activeCategories.map(cat => `<option value="${cat}">${cat}</option>`).join('');
+        const categoryOptions = activeCategories.map(cat => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`).join('');
 
         container.innerHTML += `
           <div class="${theme.cardBg} rounded-xl shadow-xl border border-white/10 p-5 flex flex-col justify-between transition-all duration-300 min-h-[310px] ${data.isPinned ? 'ring-2 ring-amber-400' : ''}">
             <div>
-              <div class="flex justify-between items-start mb-2">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <button onclick="togglePinCard('${id}', ${!data.isPinned})" title="Ghim thẻ lên trên" class="text-sm ${data.isPinned ? 'text-amber-400' : 'text-slate-400 hover:text-white'}">
+              <div class="flex justify-between items-start gap-2 mb-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <button onclick="togglePinCard('${id}')" title="Ghim thẻ lên trên" class="text-sm shrink-0 ${data.isPinned ? 'text-amber-400' : 'text-slate-400 hover:text-white'}">
                       📌
                     </button>
-                    <h3 class="font-bold text-base tracking-tight ${theme.headerText}">${data.name}</h3>
-                    <span class="text-[10px] ${theme.badgeBg} font-mono px-2 py-0.5 rounded border">Kỳ: ${currentCycle}</span>
+                    <h3 class="font-bold text-base tracking-tight ${theme.headerText} truncate">${safeName}</h3>
+                    <span class="text-[10px] ${theme.badgeBg} font-mono px-2 py-0.5 rounded border shrink-0">Kỳ: ${currentCycle}</span>
                   </div>
-                  <div class="flex items-center gap-2 mt-1">
-                    <span class="text-xs ${theme.subText}">Sao kê: Ngày ${data.statementDay === 31 ? 'cuối tháng' : data.statementDay}</span>
+                  <div class="flex items-center gap-2 mt-1 flex-wrap">
+                    <span class="text-xs ${theme.subText}">Sao kê: Ngày ${Number(data.statementDay) === 31 ? 'cuối tháng' : Number(data.statementDay)}</span>
                     ${countdownBadge}
                   </div>
                 </div>
                 <div class="space-x-1 shrink-0">
-                  <button onclick="editCard('${id}', '${data.name}', ${data.target}, ${data.statementDay}, '${data.rewardNote || ''}', '${data.customColor || ''}', ${minTarget})" class="text-xs font-medium ${theme.subText} hover:opacity-100 px-2 py-1 rounded bg-black/10 hover:bg-black/20">Sửa</button>
+                  <button onclick="editCard('${id}')" class="text-xs font-medium ${theme.subText} hover:opacity-100 px-2 py-1 rounded bg-black/10 hover:bg-black/20">Sửa</button>
                   <button onclick="deleteCard('${id}')" class="text-xs font-medium text-rose-400 hover:text-rose-300 px-2 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20">Xóa</button>
                 </div>
               </div>
@@ -391,9 +434,9 @@
                 <div class="w-full ${theme.progressBg} rounded-full h-3 p-0.5 border border-white/10">
                   <div class="${displayPercent >= 100 ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50' : theme.progressBar} h-2 rounded-full transition-all duration-500" style="width: ${barWidth}%"></div>
                 </div>
-                <div class="flex justify-between items-center mt-1">
+                <div class="flex justify-between items-center mt-1 gap-2 flex-wrap">
                   <div>${minTargetBadge}</div>
-                  <p class="text-xs ${theme.subText} text-right">Mốc: <span class="font-num">${target.toLocaleString('vi-VN')} đ</span></p>
+                  <p class="text-xs ${theme.subText} text-right ml-auto">Mốc: <span class="font-num">${target.toLocaleString('vi-VN')} đ</span></p>
                 </div>
               </div>
 
@@ -403,25 +446,25 @@
                   <span>🎯 Hoàn thưởng:</span>
                   <span class="font-bold font-num ${theme.accentText}">${rewardEstimate}</span>
                 </div>
-                ${data.rewardNote ? `<div class="p-2 bg-black/20 rounded text-xs ${theme.spendText} italic">💡 ${data.rewardNote}</div>` : ''}
+                ${safeRewardNote ? `<div class="p-2 bg-black/20 rounded text-xs ${theme.spendText} italic">💡 ${safeRewardNote}</div>` : ''}
               </div>
             </div>
 
-            <!-- Cập nhật chi tiêu -->
+            <!-- Cập nhật chi tiêu (Tối ưu hiển thị trên cả Mobile & Desktop) -->
             <div class="mt-4 pt-3 border-t border-white/10 space-y-2">
               <div class="grid grid-cols-12 gap-2">
-                <input type="number" id="spend-input-${id}" placeholder="+ Số tiền" class="${theme.inputBg} rounded-lg p-2 text-xs font-num col-span-4 outline-none border focus:ring-1">
-                <select id="spend-cat-${id}" class="${theme.inputBg} rounded-lg p-2 text-xs col-span-4 outline-none border focus:ring-1">
+                <input type="number" id="spend-input-${id}" placeholder="+ Số tiền" class="${theme.inputBg} rounded-lg p-2 text-xs font-num col-span-7 sm:col-span-4 outline-none border focus:ring-1">
+                <select id="spend-cat-${id}" class="${theme.inputBg} rounded-lg p-2 text-xs col-span-5 sm:col-span-4 outline-none border focus:ring-1">
                   ${categoryOptions}
                 </select>
-                <input type="text" id="spend-note-${id}" placeholder="Ghi chú thêm" class="${theme.inputBg} rounded-lg p-2 text-xs col-span-4 outline-none border focus:ring-1">
+                <input type="text" id="spend-note-${id}" placeholder="Ghi chú thêm" class="${theme.inputBg} rounded-lg p-2 text-xs col-span-12 sm:col-span-4 outline-none border focus:ring-1">
               </div>
               <div class="flex justify-between items-center gap-2 pt-1">
                 <div class="flex gap-1">
-                  <button onclick="viewHistory('${id}', '${data.name}')" class="text-xs ${theme.subText} hover:opacity-100 bg-black/10 hover:bg-black/20 px-2.5 py-1.5 rounded-lg border border-white/10">📜 Lịch sử</button>
-                  <button onclick="closeMonthManual('${id}', '${data.name}', ${current}, ${target}, '${currentCycle}')" class="text-xs text-amber-300 hover:text-amber-200 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1.5 rounded-lg border border-amber-500/30">🔒 Chốt tháng</button>
+                  <button onclick="viewHistory('${id}')" class="text-xs ${theme.subText} hover:opacity-100 bg-black/10 hover:bg-black/20 px-2.5 py-1.5 rounded-lg border border-white/10">📜 Lịch sử</button>
+                  <button onclick="closeMonthManual('${id}')" class="text-xs text-amber-300 hover:text-amber-200 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1.5 rounded-lg border border-amber-500/30">🔒 Chốt tháng</button>
                 </div>
-                <button onclick="addSpending('${id}', ${current})" class="${theme.btnBg} text-xs font-medium px-3.5 py-1.5 rounded-lg shrink-0 shadow transition-colors">Cập nhật</button>
+                <button onclick="addSpending('${id}')" class="${theme.btnBg} text-xs font-medium px-3.5 py-1.5 rounded-lg shrink-0 shadow transition-colors">Cập nhật</button>
               </div>
             </div>
           </div>
@@ -429,11 +472,13 @@
       });
     });
 
-    window.togglePinCard = async (id, isPinned) => {
-      await updateDoc(doc(db, "cards", id), { isPinned });
+    window.togglePinCard = async (id) => {
+      const card = cardsMap[id];
+      if (!card) return;
+      await updateDoc(doc(db, "cards", id), { isPinned: !card.isPinned });
     };
 
-    window.addSpending = async (id, currentVal) => {
+    window.addSpending = async (id) => {
       const input = document.getElementById(`spend-input-${id}`);
       const catInput = document.getElementById(`spend-cat-${id}`);
       const noteInput = document.getElementById(`spend-note-${id}`);
@@ -445,7 +490,9 @@
       if (val) {
         const cardRef = doc(db, "cards", id);
         const cardSnap = await getDoc(cardRef);
-        const history = cardSnap.data().history || [];
+        const cardData = cardSnap.data();
+        const history = cardData.history || [];
+        const currentVal = Number(cardData.currentSpending) || 0;
 
         const newLog = {
           amount: val,
@@ -471,7 +518,7 @@
       if (!container) return;
       container.innerHTML = activeCategories.map((cat, idx) => `
         <div class="flex justify-between items-center bg-slate-900 p-2 rounded border border-slate-700 text-xs">
-          <span>🛒 ${cat}</span>
+          <span>🛒 ${escapeHtml(cat)}</span>
           <button onclick="removeCategory(${idx})" class="text-rose-400 hover:text-rose-300">Xóa</button>
         </div>
       `).join('');
@@ -536,14 +583,14 @@
         html += `
           <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-lg space-y-2">
             <div class="flex justify-between items-center border-b border-slate-800 pb-1.5">
-              <h3 class="font-bold text-amber-400 text-sm">📅 Tổng Chi Tiêu Năm ${yr}</h3>
+              <h3 class="font-bold text-amber-400 text-sm">📅 Tổng Chi Tiêu Năm ${escapeHtml(yr)}</h3>
               <span class="font-bold font-num text-emerald-400 text-sm">${yearTotalStats[yr].toLocaleString('vi-VN')} đ</span>
             </div>
             <div class="space-y-1 pt-1">
               <p class="text-[11px] text-slate-400 font-semibold mb-1">Chi tiết từng loại thẻ:</p>
         `;
         for (const [cName, total] of Object.entries(cardMap)) {
-          html += `<div class="flex justify-between text-xs py-0.5"><span class="text-slate-300">💳 ${cName}:</span> <span class="font-bold font-num text-indigo-300">${total.toLocaleString('vi-VN')} đ</span></div>`;
+          html += `<div class="flex justify-between text-xs py-0.5"><span class="text-slate-300">💳 ${escapeHtml(cName)}:</span> <span class="font-bold font-num text-indigo-300">${total.toLocaleString('vi-VN')} đ</span></div>`;
         }
         html += `</div></div>`;
       }
@@ -554,9 +601,9 @@
           <div class="space-y-3 pt-1">
       `;
       for (const [mKey, catMap] of Object.entries(monthCategoryStats)) {
-        html += `<div class="border-b border-slate-800/80 pb-2"><p class="font-bold text-slate-200 text-xs mb-1">${mKey}:</p>`;
+        html += `<div class="border-b border-slate-800/80 pb-2"><p class="font-bold text-slate-200 text-xs mb-1">${escapeHtml(mKey)}:</p>`;
         for (const [catName, catTotal] of Object.entries(catMap)) {
-          html += `<div class="flex justify-between text-[11px] pl-2 text-slate-400"><span>• ${catName}:</span> <span class="font-num text-slate-200">${catTotal.toLocaleString('vi-VN')} đ</span></div>`;
+          html += `<div class="flex justify-between text-[11px] pl-2 text-slate-400"><span>• ${escapeHtml(catName)}:</span> <span class="font-num text-slate-200">${catTotal.toLocaleString('vi-VN')} đ</span></div>`;
         }
         html += `</div>`;
       }
@@ -579,6 +626,12 @@
       if (id !== "") {
         await updateDoc(doc(db, "cards", id), { name, target, minTarget, statementDay, customColor, rewardNote });
       } else {
+        // Nếu thêm thẻ mới vào ngày đã qua ngày sao kê tháng này -> tự động đặt kỳ là tháng sau để tránh tự chốt nhầm
+        const today = new Date();
+        const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+        const effectiveDay = Math.min(statementDay, lastDayOfMonth);
+        const initialCycle = today.getDate() > effectiveDay ? getCurrentCycleString(1) : getCurrentCycleString(0);
+
         await addDoc(cardsCollection, { 
           name, 
           target, 
@@ -587,7 +640,7 @@
           customColor,
           rewardNote, 
           currentSpending: 0, 
-          currentCycle: getCurrentCycleString(),
+          currentCycle: initialCycle,
           isPinned: false,
           history: [] 
         });
@@ -596,13 +649,21 @@
       closeModal('modal-add');
     });
 
-    window.closeMonthManual = async (id, name, current, target, currentCycle) => {
+    window.closeMonthManual = async (id) => {
+      const card = cardsMap[id];
+      if (!card) return;
+
+      const name = card.name;
+      const current = Number(card.currentSpending) || 0;
+      const target = Number(card.target) || 0;
+      const currentCycle = card.currentCycle || getCurrentCycleString();
+
       const confirmMsg = `Thủ công chốt sổ thẻ ${name} cho kỳ [${currentCycle}] với tổng chi: ${current.toLocaleString('vi-VN')} đ?\nThẻ sẽ tự động nhảy sang chu kỳ tháng tiếp theo!`;
       if (!confirm(confirmMsg)) return;
 
       const [mStr, yStr] = currentCycle.split('/');
-      let m = parseInt(mStr);
-      let y = parseInt(yStr);
+      let m = parseInt(mStr, 10);
+      let y = parseInt(yStr, 10);
       m++;
       if (m > 12) { m = 1; y++; }
       const nextCycle = `${String(m).padStart(2, '0')}/${y}`;
@@ -611,16 +672,19 @@
       const history = cardSnap.data().history || [];
 
       await addDoc(collection(db, "monthly_archive"), {
+        cardId: id,
         cardName: name,
         month: `Tháng ${currentCycle}`,
         rawCycle: currentCycle,
         cycleMonth: mStr,
-        cycleYear: parseInt(yStr),
+        cycleYear: parseInt(yStr, 10),
         totalSpent: current,
         target: target,
         closedAt: new Date().toLocaleString('vi-VN'),
         history: history
       });
+
+      skipAutoCloseCardIds.delete(id);
 
       await updateDoc(doc(db, "cards", id), {
         currentSpending: 0,
@@ -653,8 +717,11 @@
       downloadAnchor.remove();
     };
 
-    window.viewHistory = async (id, cardName) => {
+    window.viewHistory = async (id) => {
+      const card = cardsMap[id];
+      const cardName = card ? card.name : "Thẻ tín dụng";
       document.getElementById("history-modal-title").innerText = `Lịch Sử Giao Dịch: ${cardName}`;
+
       const cardSnap = await getDoc(doc(db, "cards", id));
       const history = cardSnap.data().history || [];
       const container = document.getElementById("history-list");
@@ -663,13 +730,13 @@
         container.innerHTML = `<p class="text-center text-slate-400 py-6 text-xs">Chưa có giao dịch nào được ghi nhận.</p>`;
       } else {
         container.innerHTML = history.map((item, idx) => `
-          <div class="bg-slate-900 border border-slate-700/60 rounded-lg p-3 flex justify-between items-center text-xs">
+          <div class="bg-slate-900 border border-slate-700/60 rounded-lg p-3 flex justify-between items-center text-xs gap-2">
             <div>
-              <p class="font-bold font-num text-emerald-400">+${item.amount.toLocaleString('vi-VN')} đ</p>
-              <p class="text-slate-300 mt-0.5">${item.note}</p>
-              <p class="text-slate-500 text-[10px]">${item.timestamp}</p>
+              <p class="font-bold font-num text-emerald-400">+${Number(item.amount).toLocaleString('vi-VN')} đ</p>
+              <p class="text-slate-300 mt-0.5">${escapeHtml(item.note)}</p>
+              <p class="text-slate-500 text-[10px]">${escapeHtml(item.timestamp)}</p>
             </div>
-            <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 rounded">Xóa</button>
+            <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 rounded shrink-0">Xóa</button>
           </div>
         `).join('');
       }
@@ -691,37 +758,52 @@
           currentSpending: newSpending,
           history: history
         });
-        viewHistory(cardId, data.name);
+        viewHistory(cardId);
       }
     };
 
-    // TÍNH NĂNG MỚI: MỞ LỊCH SỬ THÁNG & HOÀN TÁC / XÓA BẢN GHI CHỐT THÁNG
+    // LỊCH SỬ THÁNG: Hủy listener cũ trước khi tạo listener mới để tránh trùng lặp
     window.openMonthlyHistory = () => {
-      onSnapshot(collection(db, "monthly_archive"), (snapshot) => {
+      if (unsubscribeMonthly) {
+        unsubscribeMonthly();
+        unsubscribeMonthly = null;
+      }
+
+      unsubscribeMonthly = onSnapshot(collection(db, "monthly_archive"), (snapshot) => {
         const container = document.getElementById("monthly-history-list");
+        monthlyArchiveMap = {};
+
         if (snapshot.empty) {
           container.innerHTML = `<p class="text-center text-slate-400 py-6 text-xs">Chưa có dữ liệu chốt sổ tháng nào.</p>`;
         } else {
-          container.innerHTML = snapshot.docs.map(docSnap => {
+          // Sắp xếp mới nhất lên trên
+          const docs = [...snapshot.docs].sort((a, b) => {
+            const da = a.data();
+            const dbData = b.data();
+            return (dbData.cycleYear || 0) - (da.cycleYear || 0) || String(dbData.cycleMonth || '').localeCompare(String(da.cycleMonth || ''));
+          });
+
+          container.innerHTML = docs.map(docSnap => {
             const d = docSnap.data();
             const archiveId = docSnap.id;
-            const isReached = d.totalSpent >= d.target;
-            const cycleText = d.rawCycle || (d.month ? d.month.replace('Tháng ', '') : '');
+            monthlyArchiveMap[archiveId] = d;
+
+            const isReached = (d.totalSpent || 0) >= (d.target || 0);
 
             return `
-              <div class="bg-slate-900 border border-slate-700 p-3 rounded-lg text-xs space-y-1 flex justify-between items-start">
+              <div class="bg-slate-900 border border-slate-700 p-3 rounded-lg text-xs space-y-1 flex justify-between items-start gap-2">
                 <div class="space-y-1 flex-1">
-                  <div class="flex justify-between font-bold pr-2">
-                    <span class="text-indigo-400">${d.cardName} (${d.month})</span>
-                    <span class="${isReached ? 'text-emerald-400' : 'text-amber-400'}">${isReached ? '🎉 Đạt Mốc' : 'Chưa Đạt'}</span>
+                  <div class="flex justify-between font-bold pr-2 gap-2">
+                    <span class="text-indigo-400">${escapeHtml(d.cardName)} (${escapeHtml(d.month)})</span>
+                    <span class="${isReached ? 'text-emerald-400' : 'text-amber-400'} shrink-0">${isReached ? '🎉 Đạt Mốc' : 'Chưa Đạt'}</span>
                   </div>
                   <div class="flex justify-between text-slate-300 pr-2">
                     <span>Tổng chi: <strong class="font-num">${(d.totalSpent || 0).toLocaleString('vi-VN')} đ</strong></span>
                     <span>Mốc: <span class="font-num">${(d.target || 0).toLocaleString('vi-VN')} đ</span></span>
                   </div>
-                  <p class="text-[10px] text-slate-500">Chốt lúc: ${d.closedAt}</p>
+                  <p class="text-[10px] text-slate-500">Chốt lúc: ${escapeHtml(d.closedAt)}</p>
                 </div>
-                <button onclick="restoreAndDeleteArchive('${archiveId}', '${d.cardName}', '${cycleText}', ${d.totalSpent || 0})" class="text-xs text-rose-400 hover:text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded shrink-0 border border-rose-500/30">
+                <button onclick="restoreAndDeleteArchive('${archiveId}')" class="text-xs text-rose-400 hover:text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded shrink-0 border border-rose-500/30">
                   🗑️ Xóa / Hoàn tác
                 </button>
               </div>
@@ -732,31 +814,35 @@
       });
     };
 
-    // HÀM KHÔI PHỤC DỮ LIỆU CŨ VỀ THẺ KHI XÓA BẢN GHI CHỐT THÁNG
-    window.restoreAndDeleteArchive = async (archiveId, cardName, rawCycle, totalSpent) => {
+    // KHÔI PHỤC DỮ LIỆU VỀ THẺ VÀ TẠM NGƯNG TỰ CHỐT CHO THẺ ĐÓ
+    window.restoreAndDeleteArchive = async (archiveId) => {
+      const archiveData = monthlyArchiveMap[archiveId];
+      if (!archiveData) return;
+
+      const cardName = archiveData.cardName || '';
+      const rawCycle = archiveData.rawCycle || (archiveData.month ? archiveData.month.replace('Tháng ', '') : '');
+      const totalSpent = Number(archiveData.totalSpent) || 0;
+
       const confirmMsg = `Xác nhận xóa bản ghi chốt sổ [${cardName} - Kỳ ${rawCycle}]?\n\nDữ liệu sẽ tự động HOÀN TÁC:\n- Thẻ ${cardName} sẽ trở về kỳ: ${rawCycle}\n- Cộng lại số tiền đã tiêu: ${totalSpent.toLocaleString('vi-VN')} đ\n- Khôi phục lại lịch sử giao dịch của kỳ này.`;
       if (!confirm(confirmMsg)) return;
 
-      // 1. Tìm thẻ có tên tương ứng
+      // 1. Tìm thẻ tương ứng (ưu tiên cardId nếu có, sau đó đối chiếu tên thẻ)
       const cardsSnap = await getDocs(cardsCollection);
       let targetCardDoc = null;
       cardsSnap.forEach(cd => {
-        if (cd.data().name.trim().toUpperCase() === cardName.trim().toUpperCase()) {
+        if ((archiveData.cardId && cd.id === archiveData.cardId) || cd.data().name.trim().toUpperCase() === cardName.trim().toUpperCase()) {
           targetCardDoc = cd;
         }
       });
 
-      // 2. Lấy thông tin bản ghi bị xóa trong archive
-      const archiveRef = doc(db, "monthly_archive", archiveId);
-      const archiveSnap = await getDoc(archiveRef);
-      const archiveData = archiveSnap.exists() ? archiveSnap.data() : null;
+      if (targetCardDoc) {
+        // Đánh dấu tạm ngưng tự động chốt cho thẻ này trong phiên hiện tại để không bị chốt lại ngay lập tức
+        skipAutoCloseCardIds.add(targetCardDoc.id);
 
-      if (targetCardDoc && archiveData) {
         const cardRef = doc(db, "cards", targetCardDoc.id);
         const cardData = targetCardDoc.data();
 
-        // Khôi phục lại tiền, kỳ chốt và danh sách lịch sử cũ
-        const restoredSpending = (cardData.currentSpending || 0) + (archiveData.totalSpent || 0);
+        const restoredSpending = (cardData.currentSpending || 0) + totalSpent;
         const archiveHistory = archiveData.history || [];
         const currentHistory = cardData.history || [];
         const mergedHistory = [...archiveHistory, ...currentHistory];
@@ -768,8 +854,8 @@
         });
       }
 
-      // 3. Xóa bản ghi trong archive
-      await deleteDoc(archiveRef);
+      // 2. Xóa bản ghi trong archive
+      await deleteDoc(doc(db, "monthly_archive", archiveId));
       alert(`Đã hoàn tác chốt sổ và khôi phục dữ liệu cho thẻ ${cardName}!`);
     };
 
@@ -914,14 +1000,17 @@
       openModal('modal-add');
     };
 
-    window.editCard = (id, name, target, statementDay, rewardNote, customColor = '', minTarget = 0) => {
+    window.editCard = (id) => {
+      const card = cardsMap[id];
+      if (!card) return;
+
       document.getElementById("card-id").value = id;
-      document.getElementById("card-name").value = name;
-      document.getElementById("card-target").value = target;
-      document.getElementById("card-min-target").value = minTarget || '';
-      document.getElementById("card-statement").value = statementDay;
-      document.getElementById("card-color").value = customColor || 'white_amex';
-      document.getElementById("card-reward").value = rewardNote;
+      document.getElementById("card-name").value = card.name || '';
+      document.getElementById("card-target").value = card.target || '';
+      document.getElementById("card-min-target").value = card.minTarget || '';
+      document.getElementById("card-statement").value = card.statementDay || '';
+      document.getElementById("card-color").value = card.customColor || 'white_amex';
+      document.getElementById("card-reward").value = card.rewardNote || '';
       document.getElementById("modal-title").innerText = "Chỉnh Sửa Thẻ";
       openModal('modal-add');
     };
@@ -933,7 +1022,13 @@
     };
 
     window.openModal = (id) => document.getElementById(id).classList.remove("hidden");
-    window.closeModal = (id) => document.getElementById(id).classList.add("hidden");
+    window.closeModal = (id) => {
+      document.getElementById(id).classList.add("hidden");
+      if (id === 'modal-monthly' && unsubscribeMonthly) {
+        unsubscribeMonthly();
+        unsubscribeMonthly = null;
+      }
+    };
   </script>
 </body>
 </html>
