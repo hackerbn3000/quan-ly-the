@@ -16,7 +16,7 @@
     .font-num { font-family: 'JetBrains Mono', monospace; }
   </style>
 
-  <!-- Cấu hình PWA (Đã sửa chuẩn UTF-8 tiếng Việt) -->
+  <!-- Cấu hình PWA (Chuẩn UTF-8 tiếng Việt) -->
   <meta name="theme-color" content="#0f172a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Quản Lý Thẻ">
@@ -51,6 +51,10 @@
         <button onclick="exportBackupData()" class="bg-emerald-700 hover:bg-emerald-600 text-white font-medium px-3.5 py-2 rounded-lg text-xs shadow transition">
           📥 Xuất Backup
         </button>
+        <button onclick="triggerRestoreBackup()" class="bg-sky-700 hover:bg-sky-600 text-white font-medium px-3.5 py-2 rounded-lg text-xs shadow transition">
+          📤 Khôi Phục JSON
+        </button>
+        <input type="file" id="restore-file-input" accept=".json,application/json" class="hidden" onchange="handleRestoreFile(event)">
         <button onclick="openAddModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-lg text-xs shadow transition">
           + Thêm Thẻ Mới
         </button>
@@ -72,19 +76,25 @@
         
         <!-- Mục Quy Tắc -->
         <div class="bg-slate-800/80 rounded-xl p-4 border border-slate-700/80 shadow-md">
-          <h2 class="text-xs font-bold text-indigo-400 uppercase tracking-wider mb-2 flex items-center justify-between">
-            <span>📌 Quy Tắc Dùng Thẻ</span>
-            <button onclick="saveRules()" class="text-[10px] bg-indigo-600/30 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/40 hover:bg-indigo-600/60 transition">Lưu</button>
-          </h2>
+          <div class="flex items-center justify-between mb-2 gap-2">
+            <h2 class="text-xs font-bold text-indigo-400 uppercase tracking-wider">📌 Quy Tắc Dùng Thẻ</h2>
+            <div class="flex items-center gap-2">
+              <span id="rules-save-status" class="text-[10px] text-emerald-400 font-normal"></span>
+              <button onclick="saveRules(true)" class="text-[10px] bg-indigo-600/30 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/40 hover:bg-indigo-600/60 transition">Lưu</button>
+            </div>
+          </div>
           <textarea id="rules-textarea" placeholder="- Gói CAKE lên Premium...&#10;- VIB MAX: MAX CAP 1500k...&#10;- Thẻ VIB: Ưu tiên Ẩm thực..." class="w-full h-[225px] bg-slate-900 border border-slate-700/80 rounded-lg p-2.5 text-xs text-slate-200 outline-none focus:border-indigo-500 resize-none leading-relaxed font-normal"></textarea>
         </div>
 
         <!-- Mục Ghi Chú Nhanh -->
         <div class="bg-slate-800/80 rounded-xl p-4 border border-slate-700/80 shadow-md">
-          <h2 class="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center justify-between">
-            <span>📝 Ghi Chú Nhanh</span>
-            <button onclick="saveNotes()" class="text-[10px] bg-amber-600/30 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 hover:bg-amber-600/60 transition">Lưu</button>
-          </h2>
+          <div class="flex items-center justify-between mb-2 gap-2">
+            <h2 class="text-xs font-bold text-amber-400 uppercase tracking-wider">📝 Ghi Chú Nhanh</h2>
+            <div class="flex items-center gap-2">
+              <span id="notes-save-status" class="text-[10px] text-emerald-400 font-normal"></span>
+              <button onclick="saveNotes(true)" class="text-[10px] bg-amber-600/30 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 hover:bg-amber-600/60 transition">Lưu</button>
+            </div>
+          </div>
           <textarea id="notes-textarea" placeholder="- Check hoàn 5tr7 của thẻ VIB...&#10;- 14/09/2026: Chèn thẻ VIB MAX...&#10;- Nhắc nộp tiền sao kê..." class="w-full h-[225px] bg-slate-900 border border-slate-700/80 rounded-lg p-2.5 text-xs text-slate-200 outline-none focus:border-amber-500 resize-none leading-relaxed font-normal"></textarea>
         </div>
 
@@ -180,6 +190,36 @@
     </div>
   </div>
 
+  <!-- Modal Sửa Giao Dịch -->
+  <div id="modal-edit-tx" class="fixed inset-0 bg-black/75 hidden flex items-center justify-center p-4 z-[60] backdrop-blur-sm">
+    <div class="bg-slate-800 rounded-xl p-6 max-w-sm w-full shadow-2xl border border-slate-700 text-slate-100">
+      <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2">
+        <h2 class="text-base font-bold">✏️ Sửa Giao Dịch</h2>
+        <button onclick="closeModal('modal-edit-tx')" class="text-slate-400 hover:text-white text-base font-bold">✕</button>
+      </div>
+      <form id="edit-tx-form" class="space-y-3">
+        <input type="hidden" id="edit-tx-card-id">
+        <input type="hidden" id="edit-tx-index">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Số Tiền (VNĐ)</label>
+          <input type="number" id="edit-tx-amount" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm font-num text-white focus:ring-2 focus:ring-indigo-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Sàn / Kênh Quẹt</label>
+          <select id="edit-tx-category" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:ring-2 focus:ring-indigo-500 outline-none"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Ghi Chú</label>
+          <input type="text" id="edit-tx-note" placeholder="Nhập ghi chú..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:ring-2 focus:ring-indigo-500 outline-none">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('modal-edit-tx')" class="px-3.5 py-1.5 text-xs text-slate-400 hover:bg-slate-700 rounded-lg">Hủy</button>
+          <button type="submit" class="px-4 py-1.5 text-xs bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-500">Lưu Thay Đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal Lịch Sử Tháng -->
   <div id="modal-monthly" class="fixed inset-0 bg-black/70 hidden flex items-center justify-center p-4 z-50 backdrop-blur-sm">
     <div class="bg-slate-800 rounded-xl p-6 max-w-lg w-full shadow-2xl border border-slate-700 text-slate-100 max-h-[80vh] flex flex-col">
@@ -218,7 +258,12 @@
     let cardsMap = {};
     let monthlyArchiveMap = {};
     let unsubscribeMonthly = null;
-    const skipAutoCloseCardIds = new Set(); // Tạm ngưng tự chốt sau khi Hoàn tác
+
+    // Timer cho Auto-save Quy tắc & Ghi chú
+    let rulesAutoSaveTimer = null;
+    let notesAutoSaveTimer = null;
+    let isTypingRules = false;
+    let isTypingNotes = false;
 
     // Hàm escape HTML an toàn chống vỡ giao diện khi có ký tự ', ", <, >
     function escapeHtml(str) {
@@ -241,26 +286,65 @@
       renderCategoriesModalList();
     });
 
-    // Lắng nghe Quy tắc & Ghi chú
+    // Lắng nghe Quy tắc & Ghi chú (Không ghi đè khi người dùng đang gõ)
     onSnapshot(metaDocRef, (snap) => {
       if (snap.exists()) {
         const d = snap.data();
-        if (d.rules !== undefined) document.getElementById("rules-textarea").value = d.rules;
-        if (d.notes !== undefined) document.getElementById("notes-textarea").value = d.notes;
+        if (d.rules !== undefined && !isTypingRules) {
+          document.getElementById("rules-textarea").value = d.rules;
+        }
+        if (d.notes !== undefined && !isTypingNotes) {
+          document.getElementById("notes-textarea").value = d.notes;
+        }
       }
     });
 
-    window.saveRules = async () => {
+    // Hàm lưu Quy tắc (Hỗ trợ cả Auto-save và bấm nút thủ công)
+    window.saveRules = async (isManual = false) => {
+      clearTimeout(rulesAutoSaveTimer);
+      const statusEl = document.getElementById("rules-save-status");
       const rules = document.getElementById("rules-textarea").value;
+      statusEl.innerText = "Đang lưu...";
       await setDoc(metaDocRef, { rules }, { merge: true });
-      alert("Đã lưu Quy tắc thành công!");
+      isTypingRules = false;
+      statusEl.innerText = isManual ? "Đã lưu" : "Đã lưu tự động";
+      setTimeout(() => {
+        if (statusEl.innerText.includes("Đã lưu")) statusEl.innerText = "";
+      }, 3000);
     };
 
-    window.saveNotes = async () => {
+    // Hàm lưu Ghi chú (Hỗ trợ cả Auto-save và bấm nút thủ công)
+    window.saveNotes = async (isManual = false) => {
+      clearTimeout(notesAutoSaveTimer);
+      const statusEl = document.getElementById("notes-save-status");
       const notes = document.getElementById("notes-textarea").value;
+      statusEl.innerText = "Đang lưu...";
       await setDoc(metaDocRef, { notes }, { merge: true });
-      alert("Đã lưu Ghi chú thành công!");
+      isTypingNotes = false;
+      statusEl.innerText = isManual ? "Đã lưu" : "Đã lưu tự động";
+      setTimeout(() => {
+        if (statusEl.innerText.includes("Đã lưu")) statusEl.innerText = "";
+      }, 3000);
     };
+
+    // Gắn sự kiện Auto-save sau 1.5 giây ngừng gõ
+    document.getElementById("rules-textarea").addEventListener("input", () => {
+      isTypingRules = true;
+      document.getElementById("rules-save-status").innerText = "Đang nhập...";
+      clearTimeout(rulesAutoSaveTimer);
+      rulesAutoSaveTimer = setTimeout(() => {
+        window.saveRules(false);
+      }, 1500);
+    });
+
+    document.getElementById("notes-textarea").addEventListener("input", () => {
+      isTypingNotes = true;
+      document.getElementById("notes-save-status").innerText = "Đang nhập...";
+      clearTimeout(notesAutoSaveTimer);
+      notesAutoSaveTimer = setTimeout(() => {
+        window.saveNotes(false);
+      }, 1500);
+    });
 
     window.scrollToNotesMobile = () => {
       const el = document.getElementById("sidebar-notes-section");
@@ -275,74 +359,8 @@
       return `${m}/${y}`;
     }
 
-    // TỰ ĐỘNG CHỐT THÁNG KHI QUA NGÀY SAO KÊ (Có kiểm tra cờ skipAutoCloseCardIds)
-    async function autoCheckAndCloseBillingCycles(docs) {
-      const today = new Date();
-      const currentDay = today.getDate();
-
-      for (let docSnap of docs) {
-        const id = docSnap.id;
-        // Bỏ qua nếu thẻ này vừa được người dùng bấm Hoàn tác chốt sổ trong phiên này
-        if (skipAutoCloseCardIds.has(id)) continue;
-
-        const data = docSnap.data();
-        const statementDay = Number(data.statementDay);
-        if (!statementDay) continue;
-
-        const currentCycle = data.currentCycle || getCurrentCycleString();
-        const [mStr, yStr] = currentCycle.split('/');
-        const cardCycleMonth = parseInt(mStr, 10);
-        const cardCycleYear = parseInt(yStr, 10);
-
-        const realCurrentMonth = today.getMonth() + 1;
-        const realCurrentYear = today.getFullYear();
-
-        // Xử lý ngày sao kê cuối tháng (VD: cài 31 nhưng tháng 2 chỉ có 28 ngày)
-        const lastDayOfCycleMonth = new Date(cardCycleYear, cardCycleMonth, 0).getDate();
-        const effectiveStatementDay = Math.min(statementDay, lastDayOfCycleMonth);
-
-        let shouldAutoClose = false;
-
-        if (cardCycleYear < realCurrentYear || (cardCycleYear === realCurrentYear && cardCycleMonth < realCurrentMonth)) {
-          shouldAutoClose = true;
-        } else if (cardCycleYear === realCurrentYear && cardCycleMonth === realCurrentMonth && currentDay > effectiveStatementDay) {
-          shouldAutoClose = true;
-        }
-
-        if (shouldAutoClose) {
-          let nextM = cardCycleMonth + 1;
-          let nextY = cardCycleYear;
-          if (nextM > 12) { nextM = 1; nextY++; }
-          const nextCycleStr = `${String(nextM).padStart(2, '0')}/${nextY}`;
-
-          await addDoc(collection(db, "monthly_archive"), {
-            cardId: id,
-            cardName: data.name,
-            month: `Tháng ${currentCycle}`,
-            rawCycle: currentCycle,
-            cycleMonth: String(cardCycleMonth).padStart(2, '0'),
-            cycleYear: cardCycleYear,
-            totalSpent: data.currentSpending || 0,
-            target: data.target || 0,
-            closedAt: new Date().toLocaleString('vi-VN') + " (Tự động chốt sao kê)",
-            history: data.history || []
-          });
-
-          await updateDoc(doc(db, "cards", id), {
-            currentSpending: 0,
-            currentCycle: nextCycleStr,
-            history: []
-          });
-        }
-      }
-    }
-
-    // Lắng nghe dữ liệu Thẻ Realtime
-    onSnapshot(cardsCollection, async (snapshot) => {
-      if (!snapshot.empty) {
-        await autoCheckAndCloseBillingCycles(snapshot.docs);
-      }
-
+    // Lắng nghe dữ liệu Thẻ Realtime (Đã gỡ bỏ chức năng tự động chốt sổ)
+    onSnapshot(cardsCollection, (snapshot) => {
       const container = document.getElementById("cards-container");
       cardsMap = {};
 
@@ -450,7 +468,7 @@
               </div>
             </div>
 
-            <!-- Cập nhật chi tiêu (Tối ưu hiển thị trên cả Mobile & Desktop) -->
+            <!-- Cập nhật chi tiêu -->
             <div class="mt-4 pt-3 border-t border-white/10 space-y-2">
               <div class="grid grid-cols-12 gap-2">
                 <input type="number" id="spend-input-${id}" placeholder="+ Số tiền" class="${theme.inputBg} rounded-lg p-2 text-xs font-num col-span-7 sm:col-span-4 outline-none border focus:ring-1">
@@ -498,6 +516,7 @@
           amount: val,
           category: category,
           note: fullNote,
+          rawNote: extraNote,
           timestamp: new Date().toLocaleString('vi-VN')
         };
 
@@ -626,12 +645,6 @@
       if (id !== "") {
         await updateDoc(doc(db, "cards", id), { name, target, minTarget, statementDay, customColor, rewardNote });
       } else {
-        // Nếu thêm thẻ mới vào ngày đã qua ngày sao kê tháng này -> tự động đặt kỳ là tháng sau để tránh tự chốt nhầm
-        const today = new Date();
-        const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-        const effectiveDay = Math.min(statementDay, lastDayOfMonth);
-        const initialCycle = today.getDate() > effectiveDay ? getCurrentCycleString(1) : getCurrentCycleString(0);
-
         await addDoc(cardsCollection, { 
           name, 
           target, 
@@ -640,7 +653,7 @@
           customColor,
           rewardNote, 
           currentSpending: 0, 
-          currentCycle: initialCycle,
+          currentCycle: getCurrentCycleString(0),
           isPinned: false,
           history: [] 
         });
@@ -649,6 +662,7 @@
       closeModal('modal-add');
     });
 
+    // CHỐT THÁNG THỦ CÔNG
     window.closeMonthManual = async (id) => {
       const card = cardsMap[id];
       if (!card) return;
@@ -684,8 +698,6 @@
         history: history
       });
 
-      skipAutoCloseCardIds.delete(id);
-
       await updateDoc(doc(db, "cards", id), {
         currentSpending: 0,
         currentCycle: nextCycle,
@@ -695,6 +707,7 @@
       alert(`Đã chốt sổ kỳ ${currentCycle}! Kỳ tiếp theo của thẻ ${name} hiện tại là: ${nextCycle}`);
     };
 
+    // XUẤT BACKUP JSON (Bao gồm cả Quy tắc, Ghi chú và Danh mục sàn)
     window.exportBackupData = async () => {
       const cardsSnap = await getDocs(cardsCollection);
       const cardsData = cardsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -702,10 +715,15 @@
       const monthlySnap = await getDocs(collection(db, "monthly_archive"));
       const monthlyData = monthlySnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
+      const notesSnap = await getDoc(metaDocRef);
+      const notesData = notesSnap.exists() ? notesSnap.data() : {};
+
       const backupObj = {
         exportDate: new Date().toISOString(),
         cards: cardsData,
-        monthlyArchive: monthlyData
+        monthlyArchive: monthlyData,
+        userNotes: notesData,
+        categories: activeCategories
       };
 
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backupObj, null, 2));
@@ -717,6 +735,81 @@
       downloadAnchor.remove();
     };
 
+    // KHÔI PHỤC DỮ LIỆU TỪ FILE JSON
+    window.triggerRestoreBackup = () => {
+      const input = document.getElementById("restore-file-input");
+      input.value = "";
+      input.click();
+    };
+
+    window.handleRestoreFile = (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || (!Array.isArray(parsed.cards) && !Array.isArray(parsed.monthlyArchive))) {
+            alert("File JSON không đúng định dạng backup của ứng dụng Quản Lý Thẻ!");
+            return;
+          }
+
+          const cardCount = Array.isArray(parsed.cards) ? parsed.cards.length : 0;
+          const archiveCount = Array.isArray(parsed.monthlyArchive) ? parsed.monthlyArchive.length : 0;
+
+          const confirmRestore = confirm(
+            `Tìm thấy dữ liệu trong file backup:\n` +
+            `- ${cardCount} thẻ tín dụng\n` +
+            `- ${archiveCount} bản ghi lịch sử chốt tháng\n\n` +
+            `Bạn có chắc chắn muốn KHÔI PHỤC (ghi đè/bổ sung theo ID) vào hệ thống không?`
+          );
+          if (!confirmRestore) return;
+
+          // 1. Khôi phục danh sách thẻ
+          if (Array.isArray(parsed.cards)) {
+            for (const c of parsed.cards) {
+              const { id, ...cardFields } = c;
+              if (id) {
+                await setDoc(doc(db, "cards", id), cardFields, { merge: true });
+              } else {
+                await addDoc(cardsCollection, cardFields);
+              }
+            }
+          }
+
+          // 2. Khôi phục lịch sử chốt tháng
+          if (Array.isArray(parsed.monthlyArchive)) {
+            for (const m of parsed.monthlyArchive) {
+              const { id, ...archiveFields } = m;
+              if (id) {
+                await setDoc(doc(db, "monthly_archive", id), archiveFields, { merge: true });
+              } else {
+                await addDoc(collection(db, "monthly_archive"), archiveFields);
+              }
+            }
+          }
+
+          // 3. Khôi phục Quy tắc & Ghi chú (nếu file backup có)
+          if (parsed.userNotes && (parsed.userNotes.rules !== undefined || parsed.userNotes.notes !== undefined)) {
+            await setDoc(metaDocRef, parsed.userNotes, { merge: true });
+          }
+
+          // 4. Khôi phục Danh mục sàn quẹt (nếu file backup có)
+          if (Array.isArray(parsed.categories) && parsed.categories.length > 0) {
+            await setDoc(categoriesDocRef, { list: parsed.categories });
+          }
+
+          alert("Khôi phục dữ liệu từ file JSON thành công!");
+        } catch (err) {
+          console.error(err);
+          alert("Lỗi đọc file JSON: File bị hỏng hoặc sai cấu trúc!");
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    // XEM LỊCH SỬ GIAO DỊCH (Có nút Sửa & Xóa)
     window.viewHistory = async (id) => {
       const card = cardsMap[id];
       const cardName = card ? card.name : "Thẻ tín dụng";
@@ -731,17 +824,95 @@
       } else {
         container.innerHTML = history.map((item, idx) => `
           <div class="bg-slate-900 border border-slate-700/60 rounded-lg p-3 flex justify-between items-center text-xs gap-2">
-            <div>
+            <div class="min-w-0 flex-1">
               <p class="font-bold font-num text-emerald-400">+${Number(item.amount).toLocaleString('vi-VN')} đ</p>
-              <p class="text-slate-300 mt-0.5">${escapeHtml(item.note)}</p>
+              <p class="text-slate-300 mt-0.5 break-words">${escapeHtml(item.note)}</p>
               <p class="text-slate-500 text-[10px]">${escapeHtml(item.timestamp)}</p>
             </div>
-            <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 rounded shrink-0">Xóa</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="openEditHistoryItem('${id}', ${idx})" class="text-indigo-300 hover:text-indigo-200 text-xs px-2 py-1 bg-indigo-500/15 hover:bg-indigo-500/25 rounded border border-indigo-500/30">Sửa</button>
+              <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 rounded border border-rose-500/20">Xóa</button>
+            </div>
           </div>
         `).join('');
       }
       openModal('modal-history');
     };
+
+    // MỞ MODAL SỬA GIAO DỊCH
+    window.openEditHistoryItem = async (cardId, index) => {
+      const cardSnap = await getDoc(doc(db, "cards", cardId));
+      if (!cardSnap.exists()) return;
+
+      const history = cardSnap.data().history || [];
+      const item = history[index];
+      if (!item) return;
+
+      document.getElementById("edit-tx-card-id").value = cardId;
+      document.getElementById("edit-tx-index").value = index;
+      document.getElementById("edit-tx-amount").value = Number(item.amount) || 0;
+
+      // Đổ danh sách sàn quẹt vào select
+      const catSelect = document.getElementById("edit-tx-category");
+      const currentCat = item.category || activeCategories[0] || "Khác";
+      const catsToRender = activeCategories.includes(currentCat) ? activeCategories : [currentCat, ...activeCategories];
+      catSelect.innerHTML = catsToRender.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      catSelect.value = currentCat;
+
+      // Tách phần ghi chú thuần (loại bỏ tiền tố [Sàn] nếu có)
+      let cleanNote = item.rawNote !== undefined ? item.rawNote : (item.note || '');
+      if (item.rawNote === undefined) {
+        cleanNote = cleanNote.replace(/^\[[^\]]+\]\s*/, '');
+        if (cleanNote === 'Quẹt thẻ') cleanNote = '';
+      }
+      document.getElementById("edit-tx-note").value = cleanNote;
+
+      openModal('modal-edit-tx');
+    };
+
+    // LƯU CHỈNH SỬA GIAO DỊCH
+    document.getElementById("edit-tx-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const cardId = document.getElementById("edit-tx-card-id").value;
+      const index = Number(document.getElementById("edit-tx-index").value);
+      const newAmount = Number(document.getElementById("edit-tx-amount").value);
+      const newCategory = document.getElementById("edit-tx-category").value;
+      const newExtraNote = document.getElementById("edit-tx-note").value.trim();
+
+      if (!newAmount || newAmount <= 0) {
+        alert("Vui lòng nhập số tiền hợp lệ!");
+        return;
+      }
+
+      const cardRef = doc(db, "cards", cardId);
+      const cardSnap = await getDoc(cardRef);
+      if (!cardSnap.exists()) return;
+
+      const data = cardSnap.data();
+      const history = data.history || [];
+      const oldItem = history[index];
+      if (!oldItem) return;
+
+      const oldAmount = Number(oldItem.amount) || 0;
+      const diff = newAmount - oldAmount;
+      const newSpending = Math.max(0, (Number(data.currentSpending) || 0) + diff);
+
+      history[index] = {
+        ...oldItem,
+        amount: newAmount,
+        category: newCategory,
+        rawNote: newExtraNote,
+        note: newExtraNote ? `[${newCategory}] ${newExtraNote}` : `[${newCategory}] Quẹt thẻ`
+      };
+
+      await updateDoc(cardRef, {
+        currentSpending: newSpending,
+        history: history
+      });
+
+      closeModal('modal-edit-tx');
+      viewHistory(cardId);
+    });
 
     window.deleteHistoryItem = async (cardId, index) => {
       if (confirm("Xóa giao dịch này và trừ tiền tương ứng?")) {
@@ -776,7 +947,6 @@
         if (snapshot.empty) {
           container.innerHTML = `<p class="text-center text-slate-400 py-6 text-xs">Chưa có dữ liệu chốt sổ tháng nào.</p>`;
         } else {
-          // Sắp xếp mới nhất lên trên
           const docs = [...snapshot.docs].sort((a, b) => {
             const da = a.data();
             const dbData = b.data();
@@ -814,7 +984,7 @@
       });
     };
 
-    // KHÔI PHỤC DỮ LIỆU VỀ THẺ VÀ TẠM NGƯNG TỰ CHỐT CHO THẺ ĐÓ
+    // KHÔI PHỤC DỮ LIỆU VỀ THẺ KHI XÓA BẢN GHI CHỐT THÁNG
     window.restoreAndDeleteArchive = async (archiveId) => {
       const archiveData = monthlyArchiveMap[archiveId];
       if (!archiveData) return;
@@ -826,7 +996,6 @@
       const confirmMsg = `Xác nhận xóa bản ghi chốt sổ [${cardName} - Kỳ ${rawCycle}]?\n\nDữ liệu sẽ tự động HOÀN TÁC:\n- Thẻ ${cardName} sẽ trở về kỳ: ${rawCycle}\n- Cộng lại số tiền đã tiêu: ${totalSpent.toLocaleString('vi-VN')} đ\n- Khôi phục lại lịch sử giao dịch của kỳ này.`;
       if (!confirm(confirmMsg)) return;
 
-      // 1. Tìm thẻ tương ứng (ưu tiên cardId nếu có, sau đó đối chiếu tên thẻ)
       const cardsSnap = await getDocs(cardsCollection);
       let targetCardDoc = null;
       cardsSnap.forEach(cd => {
@@ -836,9 +1005,6 @@
       });
 
       if (targetCardDoc) {
-        // Đánh dấu tạm ngưng tự động chốt cho thẻ này trong phiên hiện tại để không bị chốt lại ngay lập tức
-        skipAutoCloseCardIds.add(targetCardDoc.id);
-
         const cardRef = doc(db, "cards", targetCardDoc.id);
         const cardData = targetCardDoc.data();
 
@@ -854,7 +1020,6 @@
         });
       }
 
-      // 2. Xóa bản ghi trong archive
       await deleteDoc(doc(db, "monthly_archive", archiveId));
       alert(`Đã hoàn tác chốt sổ và khôi phục dữ liệu cho thẻ ${cardName}!`);
     };
