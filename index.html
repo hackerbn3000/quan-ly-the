@@ -184,6 +184,35 @@
     </div>
   </div>
 
+  <!-- Modal Gộp Dữ Liệu Thẻ Linh Hoạt -->
+  <div id="modal-merge-cards" class="fixed inset-0 bg-black/75 hidden flex items-center justify-center p-4 z-[60] backdrop-blur-sm">
+    <div class="bg-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl border border-slate-700 text-slate-100">
+      <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2">
+        <h2 class="text-base font-bold text-amber-400">🔄 Gộp Dữ Liệu & Bản Ghi Thẻ Cũ</h2>
+        <button onclick="closeModal('modal-merge-cards')" class="text-slate-400 hover:text-white text-base font-bold">✕</button>
+      </div>
+      <form id="merge-cards-form" class="space-y-3.5 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">1. Chọn tên thẻ nguồn (Thẻ cũ / Bản ghi tên cũ):</label>
+          <select id="merge-source-name" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:ring-2 focus:ring-amber-500 outline-none"></select>
+          <p class="text-[11px] text-slate-400 mt-1">Gồm cả thẻ đang hiện ở màn hình chính và các tên thẻ cũ trong lịch sử chốt tháng.</p>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">2. Chọn thẻ chính nhận dữ liệu (Thẻ đích):</label>
+          <select id="merge-target-id" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:ring-2 focus:ring-emerald-500 outline-none"></select>
+        </div>
+        <label class="flex items-center gap-2 bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg cursor-pointer">
+          <input type="checkbox" id="merge-delete-source" checked class="accent-rose-500 w-4 h-4">
+          <span class="text-slate-200">Xóa thẻ nguồn khỏi danh sách thẻ (nếu đang tồn tại) sau khi gộp</span>
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('modal-merge-cards')" class="px-3.5 py-2 text-xs text-slate-400 hover:bg-slate-700 rounded-lg">Hủy</button>
+          <button type="submit" class="px-4 py-2 text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg shadow">Thực Hiện Gộp</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal Lịch Sử Giao Dịch -->
   <div id="modal-history" class="fixed inset-0 bg-black/70 hidden flex items-center justify-center p-4 z-50 backdrop-blur-sm">
     <div class="bg-slate-800 rounded-xl p-6 max-w-lg w-full shadow-2xl border border-slate-700 text-slate-100 max-h-[80vh] flex flex-col">
@@ -562,7 +591,189 @@
       }
     };
 
-    // GỘP VĨNH VIỄN 2 CẶP THẺ CŨ (VIB SUPER CARD -> 6700 & VIB MAX -> 7503) VÀ XÓA THẺ CŨ TRÊN FIREBASE
+    // HÀM LÕI GỘP DỮ LIỆU TỪ TÊN THẺ NGUỒN SANG THẺ ĐÍCH TRÊN FIREBASE
+    async function executeCardMerge(sourceNameRaw, targetCardId, deleteSourceCard = true) {
+      const srcUpper = sourceNameRaw.trim().toUpperCase();
+      const targetRef = doc(db, "cards", targetCardId);
+      const targetSnap = await getDoc(targetRef);
+      if (!targetSnap.exists()) {
+        throw new Error("Không tìm thấy thẻ đích trên Firebase!");
+      }
+      const targetCard = { id: targetSnap.id, ...targetSnap.data() };
+
+      const cardsSnap = await getDocs(cardsCollection);
+      const archiveSnap = await getDocs(collection(db, "monthly_archive"));
+
+      const sourceCards = cardsSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(c => c.id !== targetCard.id && (c.name || "").trim().toUpperCase() === srcUpper);
+
+      let extraSpending = 0;
+      let extraHistory = [];
+      let deletedCardCount = 0;
+
+      for (const srcCard of sourceCards) {
+        extraSpending += Number(srcCard.currentSpending) || 0;
+        if (Array.isArray(srcCard.history)) {
+          extraHistory = extraHistory.concat(srcCard.history);
+        }
+        if (deleteSourceCard) {
+          await deleteDoc(doc(db, "cards", srcCard.id));
+          deletedCardCount++;
+        }
+      }
+
+      if (extraSpending > 0 || extraHistory.length > 0) {
+        await updateDoc(targetRef, {
+          currentSpending: (Number(targetCard.currentSpending) || 0) + extraSpending,
+          history: [...(targetCard.history || []), ...extraHistory]
+        });
+      }
+
+      let updatedArchiveCount = 0;
+      for (const arcDoc of archiveSnap.docs) {
+        const arcData = arcDoc.data();
+        if ((arcData.cardName || "").trim().toUpperCase() === srcUpper) {
+          await updateDoc(doc(db, "monthly_archive", arcDoc.id), {
+            cardId: targetCard.id,
+            cardName: targetCard.name.trim()
+          });
+          updatedArchiveCount++;
+        }
+      }
+
+      return {
+        sourceName: sourceNameRaw.trim(),
+        targetName: targetCard.name.trim(),
+        deletedCardCount,
+        updatedArchiveCount
+      };
+    }
+
+    // MỞ HỘP THOẠI GỘP THẺ LINH HOẠT (CHO BẤT KỲ CẶP THẺ NÀO)
+    window.openMergeCardsModal = async () => {
+      const cardsSnap = await getDocs(cardsCollection);
+      const archiveSnap = await getDocs(collection(db, "monthly_archive"));
+
+      const activeCards = cardsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (activeCards.length === 0) {
+        alert("Chưa có thẻ chính nào trong hệ thống để nhận dữ liệu!");
+        return;
+      }
+
+      // Thống kê tất cả tên thẻ xuất hiện trong cards + monthly_archive
+      const sourceCounts = {};
+      activeCards.forEach(c => {
+        const n = (c.name || "").trim();
+        if (!n) return;
+        if (!sourceCounts[n]) sourceCounts[n] = { inCards: 0, inArchive: 0 };
+        sourceCounts[n].inCards += 1;
+      });
+      archiveSnap.docs.forEach(d => {
+        const n = (d.data().cardName || "").trim();
+        if (!n) return;
+        if (!sourceCounts[n]) sourceCounts[n] = { inCards: 0, inArchive: 0 };
+        sourceCounts[n].inArchive += 1;
+      });
+
+      const sourceSelect = document.getElementById("merge-source-name");
+      const targetSelect = document.getElementById("merge-target-id");
+
+      const sortedSourceNames = Object.keys(sourceCounts).sort((a, b) => a.localeCompare(b, 'vi'));
+      sourceSelect.innerHTML = sortedSourceNames.map(name => {
+        const info = sourceCounts[name];
+        const tags = [];
+        if (info.inCards > 0) tags.push(`${info.inCards} thẻ đang chạy`);
+        if (info.inArchive > 0) tags.push(`${info.inArchive} kỳ chốt tháng`);
+        return `<option value="${escapeHtml(name)}">${escapeHtml(name)} (${tags.join(', ')})</option>`;
+      }).join('');
+
+      targetSelect.innerHTML = activeCards
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "", 'vi'))
+        .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+        .join('');
+
+      // Tự động gợi ý chọn sẵn cặp phổ biến nếu có (VD: TP BANK EVO 735 - 5920 hoặc VP S REWARD 560 - 9707)
+      const preferredLegacy = sortedSourceNames.find(n =>
+        n.toUpperCase().includes("735 - 5920") ||
+        n.toUpperCase().includes("560 - 9707") ||
+        n.toUpperCase() === "VIB SUPER CARD" ||
+        n.toUpperCase() === "VIB MAX"
+      );
+      if (preferredLegacy) {
+        sourceSelect.value = preferredLegacy;
+        autoSelectMatchingTarget(preferredLegacy, activeCards, targetSelect);
+      }
+
+      sourceSelect.onchange = () => {
+        autoSelectMatchingTarget(sourceSelect.value, activeCards, targetSelect);
+      };
+
+      openModal('modal-merge-cards');
+    };
+
+    function autoSelectMatchingTarget(sourceName, activeCards, targetSelect) {
+      const upperSrc = sourceName.toUpperCase();
+      const last4Match = upperSrc.match(/(\d{4})\s*$/);
+      if (last4Match) {
+        const last4 = last4Match[1];
+        const match = activeCards.find(c =>
+          c.name.trim().toUpperCase() !== upperSrc && c.name.trim().endsWith(last4)
+        );
+        if (match) {
+          targetSelect.value = match.id;
+          return;
+        }
+      }
+      const prefixMatch = activeCards.find(c => {
+        const u = c.name.trim().toUpperCase();
+        return u !== upperSrc && (u.startsWith(upperSrc) || upperSrc.startsWith(u));
+      });
+      if (prefixMatch) {
+        targetSelect.value = prefixMatch.id;
+      }
+    }
+
+    document.getElementById("merge-cards-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const sourceName = document.getElementById("merge-source-name").value;
+      const targetId = document.getElementById("merge-target-id").value;
+      const deleteSource = document.getElementById("merge-delete-source").checked;
+
+      const targetCard = cardsMap[targetId];
+      if (!targetCard) return;
+
+      if (sourceName.trim().toUpperCase() === targetCard.name.trim().toUpperCase() && deleteSource) {
+        alert("Tên thẻ nguồn đang trùng hoàn toàn với thẻ đích! Vui lòng chọn đúng thẻ đích khác hoặc bỏ tích xóa thẻ.");
+        return;
+      }
+
+      const confirmMsg =
+        `Xác nhận GỘP DỮ LIỆU trên Firebase?\n\n` +
+        `• Nguồn: [${sourceName}]\n` +
+        `• Gộp vào thẻ chính: [${targetCard.name}]\n` +
+        `• Hành động: Cập nhật toàn bộ lịch sử chốt tháng sang tên [${targetCard.name}]` +
+        (deleteSource ? ` và xóa thẻ [${sourceName}] (nếu còn trong danh sách thẻ).` : `.`);
+
+      if (!confirm(confirmMsg)) return;
+
+      try {
+        const res = await executeCardMerge(sourceName, targetId, deleteSource);
+        closeModal('modal-merge-cards');
+        alert(
+          `Gộp thành công!\n\n` +
+          `✔ ${res.sourceName} ➜ ${res.targetName}\n` +
+          `• Đã gộp ${res.updatedArchiveCount} bản ghi lịch sử chốt tháng.\n` +
+          `• Đã xóa ${res.deletedCardCount} thẻ cũ khỏi danh sách thẻ.`
+        );
+        window.openStatsModal();
+      } catch (err) {
+        console.error(err);
+        alert("Lỗi khi gộp thẻ: " + err.message);
+      }
+    });
+
+    // GỘP NHANH 2 CẶP THẺ VIB CŨ (NẾU VẪN CÒN)
     window.mergeAndCleanupLegacyCards = async () => {
       const mergePairs = [
         { sourceName: "VIB SUPER CARD", targetName: "VIB SUPER CARD - 6700" },
@@ -572,62 +783,22 @@
       const confirmMsg =
         "Xác nhận GỘP DỮ LIỆU & XÓA VĨNH VIỄN 2 thẻ cũ trên Firebase?\n\n" +
         "1. [VIB SUPER CARD]  ➜  gộp vào [VIB SUPER CARD - 6700] rồi xóa thẻ cũ\n" +
-        "2. [VIB MAX]  ➜  gộp vào [VIB MAX CARD 168 - 7503] rồi xóa thẻ cũ\n\n" +
-        "Toàn bộ lịch sử chốt tháng và giao dịch sẽ được bảo toàn sang thẻ đích.";
+        "2. [VIB MAX]  ➜  gộp vào [VIB MAX CARD 168 - 7503] rồi xóa thẻ cũ";
       if (!confirm(confirmMsg)) return;
 
       const cardsSnap = await getDocs(cardsCollection);
-      const archiveSnap = await getDocs(collection(db, "monthly_archive"));
       const allCards = cardsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
       let summaryLogs = [];
 
       for (const pair of mergePairs) {
-        const srcUpper = pair.sourceName.trim().toUpperCase();
-        const tgtUpper = pair.targetName.trim().toUpperCase();
-
-        const targetCard = allCards.find(c => (c.name || "").trim().toUpperCase() === tgtUpper);
-        const sourceCards = allCards.filter(c => (c.name || "").trim().toUpperCase() === srcUpper);
-
+        const targetCard = allCards.find(c => (c.name || "").trim().toUpperCase() === pair.targetName.toUpperCase());
         if (!targetCard) {
-          summaryLogs.push(`⚠️ Không tìm thấy thẻ đích "${pair.targetName}", bỏ qua cặp này.`);
+          summaryLogs.push(`⚠️ Không tìm thấy thẻ đích "${pair.targetName}", bỏ qua.`);
           continue;
         }
-
-        // 1. Gộp dữ liệu từ thẻ cũ trong collection `cards` (nếu còn tồn tại) và xóa thẻ cũ
-        let extraSpending = 0;
-        let extraHistory = [];
-        for (const srcCard of sourceCards) {
-          if (srcCard.id === targetCard.id) continue;
-          extraSpending += Number(srcCard.currentSpending) || 0;
-          if (Array.isArray(srcCard.history)) {
-            extraHistory = extraHistory.concat(srcCard.history);
-          }
-          await deleteDoc(doc(db, "cards", srcCard.id));
-        }
-
-        if (extraSpending > 0 || extraHistory.length > 0) {
-          await updateDoc(doc(db, "cards", targetCard.id), {
-            currentSpending: (Number(targetCard.currentSpending) || 0) + extraSpending,
-            history: [...(targetCard.history || []), ...extraHistory]
-          });
-        }
-
-        // 2. Cập nhật toàn bộ bản ghi lịch sử chốt tháng trong `monthly_archive`
-        let updatedArchiveCount = 0;
-        for (const arcDoc of archiveSnap.docs) {
-          const arcData = arcDoc.data();
-          if ((arcData.cardName || "").trim().toUpperCase() === srcUpper) {
-            await updateDoc(doc(db, "monthly_archive", arcDoc.id), {
-              cardId: targetCard.id,
-              cardName: targetCard.name.trim()
-            });
-            updatedArchiveCount++;
-          }
-        }
-
+        const res = await executeCardMerge(pair.sourceName, targetCard.id, true);
         summaryLogs.push(
-          `✔ ${pair.sourceName} → ${targetCard.name}: Đã xóa ${sourceCards.length} thẻ cũ, gộp ${updatedArchiveCount} bản ghi lịch sử tháng.`
+          `✔ ${res.sourceName} → ${res.targetName}: Xóa ${res.deletedCardCount} thẻ cũ, gộp ${res.updatedArchiveCount} bản ghi lịch sử.`
         );
       }
 
@@ -724,9 +895,8 @@
       }
 
       const records = snapshot.docs.map(d => d.data());
-      
-      // Kiểm tra xem còn thẻ cũ VIB SUPER CARD hoặc VIB MAX chưa gộp trên Firebase không
-      const hasLegacyCards = Object.values(cardsMap).some(c => {
+
+      const hasLegacyVibCards = Object.values(cardsMap).some(c => {
         const u = (c.name || "").trim().toUpperCase();
         return u === "VIB SUPER CARD" || u === "VIB MAX";
       }) || records.some(r => {
@@ -775,16 +945,21 @@
       let html = `
         <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/70 border border-slate-700/70 px-3 py-2 rounded-lg">
           <div class="flex items-center gap-2">
-            <span class="text-[11px] text-slate-400">Nhóm thẻ cùng số đuôi:</span>
+            <span class="text-[11px] text-slate-400">Hiển thị:</span>
             <button onclick="toggleMergeCardStats()" class="text-[11px] px-2.5 py-1 rounded font-medium border transition ${mergeSameCardInStats ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-slate-800 text-slate-400 border-slate-700'}">
               ${mergeSameCardInStats ? '✔ Đang gộp theo thẻ' : 'Tách theo tên lúc chốt'}
             </button>
           </div>
-          ${hasLegacyCards ? `
-            <button onclick="mergeAndCleanupLegacyCards()" class="text-[11px] px-2.5 py-1 rounded font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 transition">
-              🔄 Gộp & Xóa 2 Thẻ Cũ (VIB Super / VIB Max)
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${hasLegacyVibCards ? `
+              <button onclick="mergeAndCleanupLegacyCards()" class="text-[11px] px-2.5 py-1 rounded font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 transition">
+                ⚡ Gộp nhanh VIB Super/Max
+              </button>
+            ` : ''}
+            <button onclick="openMergeCardsModal()" class="text-[11px] px-2.5 py-1 rounded font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 transition">
+              🔄 Gộp Dữ Liệu Thẻ
             </button>
-          ` : ''}
+          </div>
         </div>
         <div class="space-y-4">
       `;
