@@ -246,6 +246,13 @@
           <label class="block text-xs font-semibold text-slate-300 mb-1">Ghi Chú</label>
           <input type="text" id="edit-tx-note" placeholder="Nhập ghi chú..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-white focus:ring-2 focus:ring-indigo-500 outline-none">
         </div>
+        <label class="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-lg cursor-pointer">
+          <input type="checkbox" id="edit-tx-refunded" class="accent-amber-500 w-4 h-4 mt-0.5 shrink-0">
+          <div class="text-xs leading-snug">
+            <span class="font-semibold text-amber-300 block">↩️ Hoàn tiền / Hủy đơn này</span>
+            <span class="text-[11px] text-slate-400">Trừ số tiền đã quẹt khỏi thẻ nhưng vẫn giữ dòng lịch sử gạch ngang để theo dõi đơn hủy.</span>
+          </div>
+        </label>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeModal('modal-edit-tx')" class="px-3.5 py-1.5 text-xs text-slate-400 hover:bg-slate-700 rounded-lg">Hủy</button>
           <button type="submit" class="px-4 py-1.5 text-xs bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-500">Lưu Thay Đổi</button>
@@ -548,6 +555,7 @@
           category: category,
           note: fullNote,
           rawNote: extraNote,
+          isRefunded: false,
           timestamp: new Date().toLocaleString('vi-VN')
         };
 
@@ -661,7 +669,6 @@
         return;
       }
 
-      // Thống kê tất cả tên thẻ xuất hiện trong cards + monthly_archive
       const sourceCounts = {};
       activeCards.forEach(c => {
         const n = (c.name || "").trim();
@@ -693,7 +700,6 @@
         .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
         .join('');
 
-      // Tự động gợi ý chọn sẵn cặp phổ biến nếu có (VD: TP BANK EVO 735 - 5920 hoặc VP S REWARD 560 - 9707)
       const preferredLegacy = sortedSourceNames.find(n =>
         n.toUpperCase().includes("735 - 5920") ||
         n.toUpperCase().includes("560 - 9707") ||
@@ -936,6 +942,7 @@
         if (r.history && Array.isArray(r.history)) {
           if (!monthCategoryStats[monthKey]) monthCategoryStats[monthKey] = {};
           r.history.forEach(item => {
+            if (item.isRefunded) return;
             const cat = item.category || 'Khác';
             monthCategoryStats[monthKey][cat] = (monthCategoryStats[monthKey][cat] || 0) + (Number(item.amount) || 0);
           });
@@ -1246,19 +1253,25 @@
       if (history.length === 0) {
         container.innerHTML = `<p class="text-center text-slate-400 py-6 text-xs">Chưa có giao dịch nào được ghi nhận.</p>`;
       } else {
-        container.innerHTML = history.map((item, idx) => `
-          <div class="bg-slate-900 border border-slate-700/60 rounded-lg p-3 flex justify-between items-center text-xs gap-2">
-            <div class="min-w-0 flex-1">
-              <p class="font-bold font-num text-emerald-400">+${Number(item.amount).toLocaleString('vi-VN')} đ</p>
-              <p class="text-slate-300 mt-0.5 break-words">${escapeHtml(item.note)}</p>
-              <p class="text-slate-500 text-[10px]">${escapeHtml(item.timestamp)}</p>
+        container.innerHTML = history.map((item, idx) => {
+          const isRefunded = Boolean(item.isRefunded);
+          return `
+            <div class="${isRefunded ? 'bg-slate-950/80 border-amber-500/30 opacity-75' : 'bg-slate-900 border-slate-700/60'} border rounded-lg p-3 flex justify-between items-center text-xs gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <p class="font-bold font-num ${isRefunded ? 'line-through text-slate-500' : 'text-emerald-400'}">+${Number(item.amount).toLocaleString('vi-VN')} đ</p>
+                  ${isRefunded ? `<span class="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-medium">↩️ Đã hoàn tiền</span>` : ''}
+                </div>
+                <p class="mt-0.5 break-words ${isRefunded ? 'line-through text-slate-500' : 'text-slate-300'}">${escapeHtml(item.note)}</p>
+                <p class="text-slate-500 text-[10px]">${escapeHtml(item.timestamp)}</p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="openEditHistoryItem('${id}', ${idx})" class="text-indigo-300 hover:text-indigo-200 text-xs px-2 py-1 bg-indigo-500/15 hover:bg-indigo-500/25 rounded border border-indigo-500/30">Sửa</button>
+                <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 rounded border border-rose-500/20">Xóa</button>
+              </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="openEditHistoryItem('${id}', ${idx})" class="text-indigo-300 hover:text-indigo-200 text-xs px-2 py-1 bg-indigo-500/15 hover:bg-indigo-500/25 rounded border border-indigo-500/30">Sửa</button>
-              <button onclick="deleteHistoryItem('${id}', ${idx})" class="text-rose-400 hover:text-rose-300 text-xs px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 rounded border border-rose-500/20">Xóa</button>
-            </div>
-          </div>
-        `).join('');
+          `;
+        }).join('');
       }
       openModal('modal-history');
     };
@@ -1275,6 +1288,7 @@
       document.getElementById("edit-tx-card-id").value = cardId;
       document.getElementById("edit-tx-index").value = index;
       document.getElementById("edit-tx-amount").value = Number(item.amount) || 0;
+      document.getElementById("edit-tx-refunded").checked = Boolean(item.isRefunded);
 
       const catSelect = document.getElementById("edit-tx-category");
       const currentCat = item.category || activeCategories[0] || "Khác";
@@ -1292,7 +1306,7 @@
       openModal('modal-edit-tx');
     };
 
-    // LƯU CHỈNH SỬA GIAO DỊCH
+    // LƯU CHỈNH SỬA GIAO DỊCH (HỖ TRỢ HOÀN TIỀN / GẠCH NGANG ĐƠN HỦY)
     document.getElementById("edit-tx-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const cardId = document.getElementById("edit-tx-card-id").value;
@@ -1300,6 +1314,7 @@
       const newAmount = Number(document.getElementById("edit-tx-amount").value);
       const newCategory = document.getElementById("edit-tx-category").value;
       const newExtraNote = document.getElementById("edit-tx-note").value.trim();
+      const newIsRefunded = document.getElementById("edit-tx-refunded").checked;
 
       if (!newAmount || newAmount <= 0) {
         alert("Vui lòng nhập số tiền hợp lệ!");
@@ -1315,8 +1330,9 @@
       const oldItem = history[index];
       if (!oldItem) return;
 
-      const oldAmount = Number(oldItem.amount) || 0;
-      const diff = newAmount - oldAmount;
+      const oldEffectiveAmount = oldItem.isRefunded ? 0 : (Number(oldItem.amount) || 0);
+      const newEffectiveAmount = newIsRefunded ? 0 : newAmount;
+      const diff = newEffectiveAmount - oldEffectiveAmount;
       const newSpending = Math.max(0, (Number(data.currentSpending) || 0) + diff);
 
       history[index] = {
@@ -1324,6 +1340,7 @@
         amount: newAmount,
         category: newCategory,
         rawNote: newExtraNote,
+        isRefunded: newIsRefunded,
         note: newExtraNote ? `[${newCategory}] ${newExtraNote}` : `[${newCategory}] Quẹt thẻ`
       };
 
@@ -1337,15 +1354,16 @@
     });
 
     window.deleteHistoryItem = async (cardId, index) => {
-      if (confirm("Xóa giao dịch này và trừ tiền tương ứng?")) {
+      if (confirm("Xóa vĩnh viễn dòng giao dịch này khỏi lịch sử?")) {
         const cardRef = doc(db, "cards", cardId);
         const cardSnap = await getDoc(cardRef);
         const data = cardSnap.data();
         const history = data.history || [];
         const deletedItem = history[index];
 
+        const amountToSubtract = deletedItem.isRefunded ? 0 : (Number(deletedItem.amount) || 0);
         history.splice(index, 1);
-        const newSpending = Math.max(0, (data.currentSpending || 0) - deletedItem.amount);
+        const newSpending = Math.max(0, (Number(data.currentSpending) || 0) - amountToSubtract);
 
         await updateDoc(cardRef, {
           currentSpending: newSpending,
