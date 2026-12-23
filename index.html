@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Quản Lý Thẻ Tín Dụng Pro</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +15,10 @@
   <style>
     body { font-family: 'Inter', sans-serif; }
     .font-num { font-family: 'JetBrains Mono', monospace; }
+    .custom-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: #0f172a; border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #475569; }
   </style>
 
   <!-- Cấu hình PWA (Chuẩn UTF-8 tiếng Việt) -->
@@ -173,14 +178,17 @@
     </div>
   </div>
 
-  <!-- Modal Thống Kê -->
-  <div id="modal-stats" class="fixed inset-0 bg-black/70 hidden flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-    <div class="bg-slate-800 rounded-xl p-6 max-w-2xl w-full shadow-2xl border border-slate-700 text-slate-100 max-h-[85vh] flex flex-col">
-      <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-2 gap-2">
-        <h2 class="text-lg font-bold">📊 Thống Kê Chi Tiêu Chi Tiết</h2>
-        <button onclick="closeModal('modal-stats')" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
+  <!-- Modal Thống Kê Chi Tiết Nâng Cấp -->
+  <div id="modal-stats" class="fixed inset-0 bg-black/75 hidden flex items-center justify-center p-2 sm:p-4 z-50 backdrop-blur-sm">
+    <div class="bg-slate-800 rounded-xl p-4 sm:p-6 max-w-6xl w-full shadow-2xl border border-slate-700 text-slate-100 max-h-[92vh] flex flex-col">
+      <div class="flex justify-between items-center mb-3 border-b border-slate-700 pb-2.5 gap-2">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold flex items-center gap-2">📊 Thống Kê Chi Tiêu Chi Tiết & Biểu Đồ</h2>
+          <p class="text-[11px] text-slate-400">Tổng hợp toàn bộ lịch sử chốt sổ và kỳ đang chạy theo từng tháng, từng thẻ</p>
+        </div>
+        <button onclick="closeModal('modal-stats')" class="text-slate-400 hover:text-white text-xl font-bold px-2 py-0.5 rounded hover:bg-slate-700">✕</button>
       </div>
-      <div id="stats-content" class="space-y-4 overflow-y-auto pr-1 flex-1 text-xs"></div>
+      <div id="stats-content" class="space-y-4 overflow-y-auto custom-scroll pr-1 flex-1 text-xs"></div>
     </div>
   </div>
 
@@ -298,7 +306,30 @@
     let cardsMap = {};
     let monthlyArchiveMap = {};
     let unsubscribeMonthly = null;
+
+    // Trạng thái bộ lọc Thống Kê & Biểu Đồ
     let mergeSameCardInStats = true;
+    let includeCurrentCycleInStats = true;
+    let selectedStatsYear = "ALL"; // "ALL" hoặc năm cụ thể VD: "2026"
+    let monthlyStackedChart = null;
+    let cardShareDoughnutChart = null;
+    let cachedArchiveRecords = [];
+
+    // Bảng màu rõ nét cho biểu đồ trên nền tối
+    const CHART_PALETTE = [
+      "#6366f1", // indigo
+      "#10b981", // emerald
+      "#f59e0b", // amber
+      "#ec4899", // pink
+      "#06b6d4", // cyan
+      "#a855f7", // purple
+      "#f97316", // orange
+      "#84cc16", // lime
+      "#38bdf8", // sky
+      "#f43f5e", // rose
+      "#14b8a6", // teal
+      "#eab308"  // yellow
+    ];
 
     // Timer cho Auto-save Quy tắc & Ghi chú
     let rulesAutoSaveTimer = null;
@@ -314,6 +345,25 @@
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
+    }
+
+    function formatShortMoney(val) {
+      const n = Number(val) || 0;
+      if (n >= 1000000000) return (n / 1000000000).toFixed(2).replace(/\.00$/, '') + ' tỷ';
+      if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + ' tr';
+      if (n >= 1000) return Math.round(n / 1000) + ' k';
+      return n + ' đ';
+    }
+
+    function destroyStatsCharts() {
+      if (monthlyStackedChart) {
+        monthlyStackedChart.destroy();
+        monthlyStackedChart = null;
+      }
+      if (cardShareDoughnutChart) {
+        cardShareDoughnutChart.destroy();
+        cardShareDoughnutChart = null;
+      }
     }
 
     // Lắng nghe danh mục Kênh quẹt
@@ -658,7 +708,7 @@
       };
     }
 
-    // MỞ HỘP THOẠI GỘP THẺ LINH HOẠT (CHO BẤT KỲ CẶP THẺ NÀO)
+    // MỞ HỘP THOẠI GỘP THẺ LINH HOẠT
     window.openMergeCardsModal = async () => {
       const cardsSnap = await getDocs(cardsCollection);
       const archiveSnap = await getDocs(collection(db, "monthly_archive"));
@@ -779,7 +829,7 @@
       }
     });
 
-    // GỘP NHANH 2 CẶP THẺ VIB CŨ (NẾU VẪN CÒN)
+    // GỘP NHANH 2 CẶP THẺ VIB CŨ
     window.mergeAndCleanupLegacyCards = async () => {
       const mergePairs = [
         { sourceName: "VIB SUPER CARD", targetName: "VIB SUPER CARD - 6700" },
@@ -817,7 +867,7 @@
       const raw = `${r.rawCycle || ''} ${r.month || ''} ${r.closedAt || ''}`;
       const match = raw.match(/20\d{2}/);
       if (match) return match[0];
-      return "2026";
+      return String(new Date().getFullYear());
     }
 
     function extractRecordMonthLabel(r, year) {
@@ -836,6 +886,11 @@
         return `Tháng ${String(r.cycleMonth).padStart(2, '0')}/${year}`;
       }
       return `Kỳ cũ (${year})`;
+    }
+
+    function parseMonthKeySortValue(label) {
+      const m = String(label).match(/(\d{1,2})\/(20\d{2})/);
+      return m ? Number(m[2]) * 100 + Number(m[1]) : 0;
     }
 
     function resolveCanonicalCardInfo(rawCardName, cardId) {
@@ -886,41 +941,107 @@
 
     window.toggleMergeCardStats = () => {
       mergeSameCardInStats = !mergeSameCardInStats;
-      window.openStatsModal();
+      renderStatsModalContent();
     };
 
-    // THỐNG KÊ CHI TIẾT NÂNG CẤP
+    window.toggleIncludeCurrentCycle = () => {
+      includeCurrentCycleInStats = !includeCurrentCycleInStats;
+      renderStatsModalContent();
+    };
+
+    window.changeStatsYearFilter = (yearVal) => {
+      selectedStatsYear = yearVal;
+      renderStatsModalContent();
+    };
+
+    // TẢI DỮ LIỆU & MỞ MODAL THỐNG KÊ
     window.openStatsModal = async () => {
       const snapshot = await getDocs(collection(db, "monthly_archive"));
-      const container = document.getElementById("stats-content");
+      cachedArchiveRecords = snapshot.docs.map(d => d.data());
+      renderStatsModalContent();
+      openModal('modal-stats');
+    };
 
-      if (snapshot.empty) {
-        container.innerHTML = `<p class="text-center text-slate-400 py-6">Chưa có dữ liệu chốt sổ các tháng để thống kê.</p>`;
-        openModal('modal-stats');
-        return;
+    // VẼ TOÀN BỘ NỘI DUNG THỐNG KÊ + BIỂU ĐỒ + MA TRẬN THÁNG x THẺ
+    function renderStatsModalContent() {
+      const container = document.getElementById("stats-content");
+      destroyStatsCharts();
+
+      // Ghép dữ liệu đã chốt sổ + kỳ hiện tại (nếu người dùng bật)
+      const combinedRecords = cachedArchiveRecords.map(r => ({
+        ...r,
+        isCurrentCycle: false
+      }));
+
+      if (includeCurrentCycleInStats) {
+        Object.values(cardsMap).forEach(card => {
+          const spent = Number(card.currentSpending) || 0;
+          if (spent <= 0) return;
+          const rawCycle = card.currentCycle || getCurrentCycleString();
+          const [mStr, yStr] = rawCycle.split('/');
+          combinedRecords.push({
+            cardId: card.id,
+            cardName: card.name,
+            month: `Tháng ${rawCycle}`,
+            rawCycle: rawCycle,
+            cycleMonth: mStr || String(new Date().getMonth() + 1).padStart(2, '0'),
+            cycleYear: parseInt(yStr, 10) || new Date().getFullYear(),
+            totalSpent: spent,
+            target: Number(card.target) || 0,
+            history: Array.isArray(card.history) ? card.history : [],
+            isCurrentCycle: true
+          });
+        });
       }
 
-      const records = snapshot.docs.map(d => d.data());
+      if (combinedRecords.length === 0) {
+        container.innerHTML = `<p class="text-center text-slate-400 py-8">Chưa có dữ liệu chi tiêu nào để thống kê.</p>`;
+        return;
+      }
 
       const hasLegacyVibCards = Object.values(cardsMap).some(c => {
         const u = (c.name || "").trim().toUpperCase();
         return u === "VIB SUPER CARD" || u === "VIB MAX";
-      }) || records.some(r => {
+      }) || cachedArchiveRecords.some(r => {
         const u = (r.cardName || "").trim().toUpperCase();
         return u === "VIB SUPER CARD" || u === "VIB MAX";
       });
+
+      // Lấy danh sách tất cả các năm có dữ liệu
+      const allYearsSet = new Set();
+      combinedRecords.forEach(r => allYearsSet.add(extractRecordYear(r)));
+      const availableYears = Array.from(allYearsSet).sort((a, b) => Number(b) - Number(a));
+      if (selectedStatsYear !== "ALL" && !availableYears.includes(selectedStatsYear)) {
+        selectedStatsYear = "ALL";
+      }
+
+      // Lọc theo năm đang chọn (hoặc ALL cho toàn thời gian)
+      const filteredRecords = selectedStatsYear === "ALL"
+        ? combinedRecords
+        : combinedRecords.filter(r => extractRecordYear(r) === selectedStatsYear);
 
       const yearTotalStats = {};
       const cardYearStats = {};
       const monthAllCardsStats = {};
       const monthCategoryStats = {};
+      const cardGrandTotals = {};
+      const cardOpenDates = {};
+      let grandTotalAll = 0;
+      let earliestMonthLabel = "";
+      let latestMonthLabel = "";
 
-      records.forEach(r => {
+      filteredRecords.forEach(r => {
         const year = extractRecordYear(r);
         const spent = Number(r.totalSpent) || 0;
         const monthKey = extractRecordMonthLabel(r, year);
         const cardInfo = resolveCanonicalCardInfo(r.cardName, r.cardId);
         const cardName = cardInfo.displayName;
+
+        grandTotalAll += spent;
+        cardGrandTotals[cardName] = (cardGrandTotals[cardName] || 0) + spent;
+        if (!cardOpenDates[cardName] && cardInfo.openDate) {
+          cardOpenDates[cardName] = cardInfo.openDate;
+        }
 
         yearTotalStats[year] = (yearTotalStats[year] || 0) + spent;
 
@@ -934,10 +1055,11 @@
         }
 
         if (!monthAllCardsStats[monthKey]) {
-          monthAllCardsStats[monthKey] = { total: 0, cards: {} };
+          monthAllCardsStats[monthKey] = { total: 0, cards: {}, hasCurrentCycle: false };
         }
         monthAllCardsStats[monthKey].total += spent;
         monthAllCardsStats[monthKey].cards[cardName] = (monthAllCardsStats[monthKey].cards[cardName] || 0) + spent;
+        if (r.isCurrentCycle) monthAllCardsStats[monthKey].hasCurrentCycle = true;
 
         if (r.history && Array.isArray(r.history)) {
           if (!monthCategoryStats[monthKey]) monthCategoryStats[monthKey] = {};
@@ -949,10 +1071,42 @@
         }
       });
 
+      // Sắp xếp tháng: tăng dần cho biểu đồ (trái -> phải theo thời gian), giảm dần cho bảng chi tiết
+      const monthKeysAsc = Object.keys(monthAllCardsStats).sort((a, b) => parseMonthKeySortValue(a) - parseMonthKeySortValue(b));
+      const monthKeysDesc = [...monthKeysAsc].reverse();
+      if (monthKeysAsc.length > 0) {
+        earliestMonthLabel = monthKeysAsc[0];
+        latestMonthLabel = monthKeysAsc[monthKeysAsc.length - 1];
+      }
+
+      // Danh sách thẻ sắp xếp từ tổng chi tiêu cao -> thấp
+      const sortedCardNames = Object.keys(cardGrandTotals).sort((a, b) => cardGrandTotals[b] - cardGrandTotals[a]);
+      const avgPerMonth = monthKeysAsc.length > 0 ? Math.round(grandTotalAll / monthKeysAsc.length) : 0;
+      const topCardName = sortedCardNames[0] || "—";
+      const topCardAmount = sortedCardNames[0] ? cardGrandTotals[sortedCardNames[0]] : 0;
+      const topCardPercent = grandTotalAll > 0 ? ((topCardAmount / grandTotalAll) * 100).toFixed(1) : "0";
+
+      // Gán màu cố định cho từng thẻ để đồng bộ giữa biểu đồ cột, biểu đồ tròn & bảng ma trận
+      const cardColorMap = {};
+      sortedCardNames.forEach((name, idx) => {
+        cardColorMap[name] = CHART_PALETTE[idx % CHART_PALETTE.length];
+      });
+
+      const scopeTitle = selectedStatsYear === "ALL" ? "Toàn Thời Gian (All-Time)" : `Năm ${selectedStatsYear}`;
+
       let html = `
-        <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/70 border border-slate-700/70 px-3 py-2 rounded-lg">
-          <div class="flex items-center gap-2">
-            <span class="text-[11px] text-slate-400">Hiển thị:</span>
+        <!-- Thanh công cụ lọc & gộp dữ liệu -->
+        <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/80 border border-slate-700/80 px-3 py-2.5 rounded-lg">
+          <div class="flex flex-wrap items-center gap-2">
+            <select onchange="changeStatsYearFilter(this.value)" class="bg-slate-800 text-slate-100 border border-slate-600 rounded-md px-2.5 py-1 text-[11px] font-semibold outline-none focus:border-indigo-400">
+              <option value="ALL" ${selectedStatsYear === "ALL" ? "selected" : ""}>📅 Tất cả các năm (All-Time)</option>
+              ${availableYears.map(yr => `<option value="${escapeHtml(yr)}" ${selectedStatsYear === yr ? "selected" : ""}>📅 Chỉ xem năm ${escapeHtml(yr)}</option>`).join('')}
+            </select>
+
+            <button onclick="toggleIncludeCurrentCycle()" class="text-[11px] px-2.5 py-1 rounded font-medium border transition ${includeCurrentCycleInStats ? 'bg-emerald-600/25 text-emerald-300 border-emerald-500/50' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+              ${includeCurrentCycleInStats ? '✔ Gồm cả kỳ đang chạy' : 'Chỉ kỳ đã chốt sổ'}
+            </button>
+
             <button onclick="toggleMergeCardStats()" class="text-[11px] px-2.5 py-1 rounded font-medium border transition ${mergeSameCardInStats ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-slate-800 text-slate-400 border-slate-700'}">
               ${mergeSameCardInStats ? '✔ Đang gộp theo thẻ' : 'Tách theo tên lúc chốt'}
             </button>
@@ -968,23 +1122,149 @@
             </button>
           </div>
         </div>
-        <div class="space-y-4">
+
+        <!-- 4 THẺ KPI TỔNG QUAN -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-gradient-to-br from-emerald-900/50 to-slate-900 border border-emerald-500/40 rounded-xl p-3.5">
+            <p class="text-[11px] text-emerald-300 font-semibold uppercase tracking-wide">Tổng chi ${escapeHtml(scopeTitle)}</p>
+            <p class="text-lg sm:text-xl font-extrabold font-num text-emerald-400 mt-1">${grandTotalAll.toLocaleString('vi-VN')} đ</p>
+            <p class="text-[10px] text-slate-400 mt-1">${earliestMonthLabel ? `${escapeHtml(earliestMonthLabel)} → ${escapeHtml(latestMonthLabel)}` : ''}</p>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-700/80 rounded-xl p-3.5">
+            <p class="text-[11px] text-indigo-300 font-semibold uppercase tracking-wide">Trung bình mỗi tháng</p>
+            <p class="text-lg sm:text-xl font-extrabold font-num text-white mt-1">${avgPerMonth.toLocaleString('vi-VN')} đ</p>
+            <p class="text-[10px] text-slate-400 mt-1">Tính trên ${monthKeysAsc.length} tháng có giao dịch</p>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-700/80 rounded-xl p-3.5">
+            <p class="text-[11px] text-amber-300 font-semibold uppercase tracking-wide">Thẻ chi tiêu nhiều nhất</p>
+            <p class="text-sm font-bold text-amber-200 mt-1 truncate" title="${escapeHtml(topCardName)}">${escapeHtml(topCardName)}</p>
+            <p class="text-[11px] font-num text-slate-300 mt-0.5">${topCardAmount.toLocaleString('vi-VN')} đ <span class="text-amber-400">(${topCardPercent}%)</span></p>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-700/80 rounded-xl p-3.5">
+            <p class="text-[11px] text-sky-300 font-semibold uppercase tracking-wide">Số lượng thẻ / kỳ</p>
+            <p class="text-lg sm:text-xl font-extrabold font-num text-sky-300 mt-1">${sortedCardNames.length} thẻ <span class="text-slate-500 text-sm">/ ${monthKeysAsc.length} tháng</span></p>
+            <p class="text-[10px] text-slate-400 mt-1">${includeCurrentCycleInStats ? 'Đã bao gồm kỳ hiện tại đang chạy' : 'Chỉ tính các kỳ đã chốt sổ'}</p>
+          </div>
+        </div>
+
+        <!-- KHU VỰC 2 BIỂU ĐỒ -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2 bg-slate-900 border border-slate-700/80 rounded-xl p-4">
+            <div class="flex justify-between items-center mb-2">
+              <h3 class="font-bold text-slate-100 text-xs sm:text-sm">📈 Biểu Đồ Chi Tiêu Từng Tháng Theo Thẻ</h3>
+              <span class="text-[10px] text-slate-400">Rê chuột/chạm để xem chi tiết</span>
+            </div>
+            <div class="relative h-[260px] w-full">
+              <canvas id="chart-monthly-stacked"></canvas>
+            </div>
+          </div>
+
+          <div class="lg:col-span-1 bg-slate-900 border border-slate-700/80 rounded-xl p-4 flex flex-col">
+            <h3 class="font-bold text-slate-100 text-xs sm:text-sm mb-2">🥧 Tỷ Trọng Theo Từng Thẻ</h3>
+            <div class="relative h-[190px] w-full flex items-center justify-center">
+              <canvas id="chart-card-share"></canvas>
+            </div>
+            <div class="mt-2 space-y-1 max-h-[80px] overflow-y-auto custom-scroll pr-1">
+              ${sortedCardNames.map(cName => {
+                const amt = cardGrandTotals[cName];
+                const pct = grandTotalAll > 0 ? ((amt / grandTotalAll) * 100).toFixed(1) : '0';
+                return `
+                  <div class="flex justify-between items-center text-[11px] gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${cardColorMap[cName]}"></span>
+                      <span class="text-slate-300 truncate">${escapeHtml(cName)}</span>
+                    </div>
+                    <span class="font-num text-slate-200 shrink-0">${pct}%</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- BẢNG MA TRẬN THÁNG × THẺ & TỔNG LŨY KẾ TỪ TRƯỚC ĐẾN NAY -->
+        <div class="bg-slate-900 border border-slate-700/80 rounded-xl p-4">
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+            <div>
+              <h3 class="font-bold text-emerald-400 text-sm">📋 Bảng Ma Trận Chi Tiết: Tháng × Thẻ</h3>
+              <p class="text-[11px] text-slate-400">Hiển thị rõ từng tháng mỗi thẻ quẹt bao nhiêu tiền và dòng tổng cộng lũy kế cuối bảng</p>
+            </div>
+            <span class="text-[10px] text-slate-400 bg-slate-800 px-2 py-1 rounded border border-slate-700">Vuốt ngang bảng nếu nhiều thẻ</span>
+          </div>
+          <div class="overflow-x-auto custom-scroll rounded-lg border border-slate-700/80">
+            <table class="w-full text-left border-collapse min-w-[600px]">
+              <thead>
+                <tr class="bg-slate-800/90 text-slate-300 border-b border-slate-700 text-[11px]">
+                  <th class="py-2.5 px-3 font-bold sticky left-0 bg-slate-800 z-10 whitespace-nowrap border-r border-slate-700/60">Tháng / Kỳ</th>
+                  ${sortedCardNames.map(cName => `
+                    <th class="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                      <span class="inline-flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full" style="background:${cardColorMap[cName]}"></span>
+                        <span>${escapeHtml(cName)}</span>
+                      </span>
+                    </th>
+                  `).join('')}
+                  <th class="py-2.5 px-3 font-bold text-right text-emerald-400 whitespace-nowrap bg-slate-800/60 border-l border-slate-700/60">Tổng Tháng</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800 text-[11px]">
+                ${monthKeysDesc.map(mKey => {
+                  const mData = monthAllCardsStats[mKey];
+                  return `
+                    <tr class="hover:bg-slate-800/40 transition">
+                      <td class="py-2 px-3 font-semibold text-slate-100 sticky left-0 bg-slate-900 z-10 whitespace-nowrap border-r border-slate-800">
+                        ${escapeHtml(mKey)}
+                        ${mData.hasCurrentCycle ? `<span class="ml-1.5 text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded">Đang chạy</span>` : ''}
+                      </td>
+                      ${sortedCardNames.map(cName => {
+                        const amt = mData.cards[cName] || 0;
+                        return `<td class="py-2 px-3 text-right font-num whitespace-nowrap ${amt > 0 ? 'text-slate-200' : 'text-slate-600'}">${amt > 0 ? amt.toLocaleString('vi-VN') : '—'}</td>`;
+                      }).join('')}
+                      <td class="py-2 px-3 text-right font-num font-bold text-emerald-400 whitespace-nowrap bg-emerald-500/5 border-l border-slate-800">${mData.total.toLocaleString('vi-VN')}</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+              <tfoot>
+                <tr class="bg-indigo-950/60 border-t-2 border-indigo-500/50 text-xs font-extrabold">
+                  <td class="py-3 px-3 text-amber-300 sticky left-0 bg-indigo-950 z-10 whitespace-nowrap border-r border-indigo-500/30">
+                    ∑ TỔNG CỘNG
+                  </td>
+                  ${sortedCardNames.map(cName => `
+                    <td class="py-3 px-3 text-right font-num text-indigo-200 whitespace-nowrap">
+                      ${cardGrandTotals[cName].toLocaleString('vi-VN')}
+                    </td>
+                  `).join('')}
+                  <td class="py-3 px-3 text-right font-num text-amber-300 whitespace-nowrap border-l border-indigo-500/30 bg-amber-500/10">
+                    ${grandTotalAll.toLocaleString('vi-VN')} đ
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <!-- LŨY KẾ THEO NĂM (ĐỂ XÉT MIỄN PHÍ THƯỜNG NIÊN) -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="space-y-3">
       `;
 
-      // KHỐI 1: TỔNG CHI TIÊU THEO NĂM & TỪNG THẺ (KÈM THÁNG MỞ THẺ)
       const sortedYears = Object.keys(cardYearStats).sort((a, b) => Number(b) - Number(a));
       for (const yr of sortedYears) {
         const cardMap = cardYearStats[yr];
         const sortedCards = Object.entries(cardMap).sort((a, b) => b[1].total - a[1].total);
 
         html += `
-          <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-lg space-y-2">
+          <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-xl space-y-2">
             <div class="flex justify-between items-center border-b border-slate-800 pb-1.5">
-              <h3 class="font-bold text-amber-400 text-sm">📅 Tổng Chi Tiêu Năm ${escapeHtml(yr)}</h3>
-              <span class="font-bold font-num text-emerald-400 text-sm">${yearTotalStats[yr].toLocaleString('vi-VN')} đ</span>
+              <h3 class="font-bold text-amber-400 text-xs sm:text-sm">📅 Tổng Chi Tiêu Năm ${escapeHtml(yr)}</h3>
+              <span class="font-bold font-num text-emerald-400 text-xs sm:text-sm">${yearTotalStats[yr].toLocaleString('vi-VN')} đ</span>
             </div>
             <div class="space-y-1.5 pt-1">
-              <p class="text-[11px] text-slate-400 font-semibold mb-1">Tổng lũy kế từng thẻ trong năm (để xét miễn phí thường niên):</p>
+              <p class="text-[11px] text-slate-400 font-semibold mb-1">Lũy kế từng thẻ (để xét miễn phí thường niên):</p>
         `;
         for (const [cName, info] of sortedCards) {
           const openBadge = info.openDate
@@ -994,7 +1274,8 @@
           html += `
             <div class="flex justify-between items-center text-xs py-1 border-b border-slate-800/50 last:border-0 gap-2">
               <div class="min-w-0 flex items-center flex-wrap">
-                <span class="text-slate-200 font-medium">💳 ${escapeHtml(cName)}</span>
+                <span class="w-2 h-2 rounded-full mr-1.5 shrink-0" style="background:${cardColorMap[cName] || '#6366f1'}"></span>
+                <span class="text-slate-200 font-medium">${escapeHtml(cName)}</span>
                 ${openBadge}
               </div>
               <span class="font-bold font-num text-indigo-300 shrink-0">${info.total.toLocaleString('vi-VN')} đ</span>
@@ -1004,57 +1285,19 @@
         html += `</div></div>`;
       }
 
-      // KHỐI 2: TỔNG CHI TIÊU TỪNG THÁNG (TỔNG HỢP TẤT CẢ CÁC THẺ)
-      const sortedMonthKeys = Object.keys(monthAllCardsStats).sort((a, b) => {
-        const parseYM = (label) => {
-          const m = label.match(/(\d{1,2})\/(20\d{2})/);
-          return m ? Number(m[2]) * 100 + Number(m[1]) : 0;
-        };
-        return parseYM(b) - parseYM(a);
-      });
+      html += `</div>`;
 
+      // CỘT PHẢI: THỐNG KÊ THEO KÊNH / SÀN QUẸT CÁC THÁNG
       html += `
-        <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-lg space-y-2">
-          <div class="flex justify-between items-center border-b border-slate-800 pb-1.5">
-            <h3 class="font-bold text-emerald-400 text-sm">📆 Tổng Chi Tiêu Từng Tháng (Tất Cả Các Thẻ)</h3>
-          </div>
+        <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-xl space-y-2 max-h-[380px] overflow-y-auto custom-scroll">
+          <h3 class="font-bold text-indigo-400 text-xs sm:text-sm sticky top-0 bg-slate-900 pb-1.5 border-b border-slate-800">🛒 Thống Kê Theo Kênh / Sàn Quẹt</h3>
           <div class="space-y-3 pt-1">
       `;
-      for (const mKey of sortedMonthKeys) {
-        const mData = monthAllCardsStats[mKey];
-        const sortedMonthCards = Object.entries(mData.cards).sort((a, b) => b[1] - a[1]);
-
-        html += `
-          <div class="border-b border-slate-800/80 pb-2.5 last:border-0">
-            <div class="flex justify-between items-center mb-1">
-              <span class="font-bold text-slate-100 text-xs">${escapeHtml(mKey)}</span>
-              <span class="font-bold font-num text-emerald-400 text-xs">Tổng tháng: ${mData.total.toLocaleString('vi-VN')} đ</span>
-            </div>
-            <div class="space-y-0.5 pl-2">
-        `;
-        for (const [cName, cAmt] of sortedMonthCards) {
-          html += `
-            <div class="flex justify-between text-[11px] text-slate-400">
-              <span>• ${escapeHtml(cName)}:</span>
-              <span class="font-num text-slate-300">${cAmt.toLocaleString('vi-VN')} đ</span>
-            </div>
-          `;
-        }
-        html += `</div></div>`;
-      }
-      html += `</div></div>`;
-
-      // KHỐI 3: THỐNG KÊ THEO KÊNH / SÀN QUẸT CÁC THÁNG
-      html += `
-        <div class="bg-slate-900 border border-slate-700/80 p-3.5 rounded-lg space-y-2">
-          <h3 class="font-bold text-indigo-400 text-sm">🛒 Thống Kê Theo Kênh / Sàn Quẹt Các Tháng</h3>
-          <div class="space-y-3 pt-1">
-      `;
-      for (const mKey of sortedMonthKeys) {
+      for (const mKey of monthKeysDesc) {
         const catMap = monthCategoryStats[mKey];
-        if (!catMap) continue;
+        if (!catMap || Object.keys(catMap).length === 0) continue;
         html += `<div class="border-b border-slate-800/80 pb-2 last:border-0"><p class="font-bold text-slate-200 text-xs mb-1">${escapeHtml(mKey)}:</p>`;
-        for (const [catName, catTotal] of Object.entries(catMap)) {
+        for (const [catName, catTotal] of Object.entries(catMap).sort((a, b) => b[1] - a[1])) {
           html += `<div class="flex justify-between text-[11px] pl-2 text-slate-400"><span>• ${escapeHtml(catName)}:</span> <span class="font-num text-slate-200">${catTotal.toLocaleString('vi-VN')} đ</span></div>`;
         }
         html += `</div>`;
@@ -1062,8 +1305,104 @@
       html += `</div></div></div>`;
 
       container.innerHTML = html;
-      openModal('modal-stats');
-    };
+
+      // Vẽ biểu đồ bằng Chart.js sau khi DOM đã render
+      if (typeof Chart !== "undefined") {
+        const ctxStacked = document.getElementById("chart-monthly-stacked")?.getContext("2d");
+        if (ctxStacked) {
+          const shortLabels = monthKeysAsc.map(label => label.replace(/^Tháng\s+/i, "T"));
+          const datasets = sortedCardNames.map(cName => ({
+            label: cName,
+            data: monthKeysAsc.map(mKey => monthAllCardsStats[mKey].cards[cName] || 0),
+            backgroundColor: cardColorMap[cName],
+            borderRadius: 3,
+            maxBarThickness: 44
+          }));
+
+          monthlyStackedChart = new Chart(ctxStacked, {
+            type: "bar",
+            data: { labels: shortLabels, datasets },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              interaction: { mode: "index", intersect: false },
+              plugins: {
+                legend: {
+                  position: "bottom",
+                  labels: { color: "#cbd5e1", boxWidth: 10, boxHeight: 10, font: { size: 10 } }
+                },
+                tooltip: {
+                  backgroundColor: "rgba(15, 23, 42, 0.95)",
+                  titleColor: "#f8fafc",
+                  bodyColor: "#e2e8f0",
+                  borderColor: "#475569",
+                  borderWidth: 1,
+                  callbacks: {
+                    label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.raw).toLocaleString('vi-VN')} đ`,
+                    footer: (items) => {
+                      const total = items.reduce((sum, item) => sum + (Number(item.raw) || 0), 0);
+                      return `Tổng tháng: ${total.toLocaleString('vi-VN')} đ`;
+                    }
+                  }
+                }
+              },
+              scales: {
+                x: {
+                  stacked: true,
+                  ticks: { color: "#94a3b8", font: { size: 10 } },
+                  grid: { display: false }
+                },
+                y: {
+                  stacked: true,
+                  ticks: {
+                    color: "#94a3b8",
+                    font: { size: 10 },
+                    callback: (value) => formatShortMoney(value)
+                  },
+                  grid: { color: "rgba(148, 163, 184, 0.12)" }
+                }
+              }
+            }
+          });
+        }
+
+        const ctxDoughnut = document.getElementById("chart-card-share")?.getContext("2d");
+        if (ctxDoughnut) {
+          cardShareDoughnutChart = new Chart(ctxDoughnut, {
+            type: "doughnut",
+            data: {
+              labels: sortedCardNames,
+              datasets: [{
+                data: sortedCardNames.map(cName => cardGrandTotals[cName]),
+                backgroundColor: sortedCardNames.map(cName => cardColorMap[cName]),
+                borderColor: "#0f172a",
+                borderWidth: 2
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              cutout: "62%",
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  backgroundColor: "rgba(15, 23, 42, 0.95)",
+                  titleColor: "#f8fafc",
+                  bodyColor: "#e2e8f0",
+                  callbacks: {
+                    label: (ctx) => {
+                      const val = Number(ctx.raw) || 0;
+                      const pct = grandTotalAll > 0 ? ((val / grandTotalAll) * 100).toFixed(1) : '0';
+                      return `${val.toLocaleString('vi-VN')} đ (${pct}%)`;
+                    }
+                  }
+                }
+              }
+            }
+          });
+        }
+      }
+    }
 
     document.getElementById("card-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1306,7 +1645,7 @@
       openModal('modal-edit-tx');
     };
 
-    // LƯU CHỈNH SỬA GIAO DỊCH (HỖ TRỢ HOÀN TIỀN / GẠCH NGANG ĐƠN HỦY)
+    // LƯU CHỈNH SỬA GIAO DỊCH
     document.getElementById("edit-tx-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const cardId = document.getElementById("edit-tx-card-id").value;
@@ -1633,6 +1972,9 @@
       if (id === 'modal-monthly' && unsubscribeMonthly) {
         unsubscribeMonthly();
         unsubscribeMonthly = null;
+      }
+      if (id === 'modal-stats') {
+        destroyStatsCharts();
       }
     };
   </script>
