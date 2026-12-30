@@ -1,0 +1,19 @@
+{
+  "name": "Quản Lý Thẻ Tín Dụng Pro",
+  "short_name": "Quản Lý Thẻ",
+  "description": "Theo dõi chi tiêu thẻ tín dụng, sao kê, hạn thanh toán và hoàn thưởng cá nhân",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
